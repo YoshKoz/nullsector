@@ -1,0 +1,60 @@
+extends Node3D
+## Milestone 1 mission rules: reach the goal, do not trip the alarm.
+##
+## In the original's sneaking missions an alert IS the failure state -- there is
+## no fighting your way out. That single rule is what forces the player to treat
+## the guard's radio window as the real puzzle.
+
+enum Result { PLAYING, SUCCESS, FAILED }
+
+@onready var room: Room = $Room
+@onready var result_label: Label = $UI/ResultLabel
+
+var result: Result = Result.PLAYING
+
+
+func _ready() -> void:
+	room.goal_reached.connect(_on_goal_reached)
+	AlertManager.state_changed.connect(_on_alert_state_changed)
+	_start()
+
+
+func _process(_delta: float) -> void:
+	if Input.is_action_just_pressed("restart"):
+		_start()
+
+
+func _start() -> void:
+	result = Result.PLAYING
+	AlertManager.reset()
+	room.reset()
+	result_label.hide()
+
+
+func _on_goal_reached() -> void:
+	if result != Result.PLAYING:
+		return
+	result = Result.SUCCESS
+	_show_result(
+		"MISSION COMPLETE",
+		"UNDETECTED\nR TO RESTART",
+		Color(0.3, 1.0, 0.6)
+	)
+
+
+func _on_alert_state_changed(_old: int, new_state: int) -> void:
+	if result != Result.PLAYING:
+		return
+	if new_state == AlertManager.State.ALERT:
+		result = Result.FAILED
+		_show_result(
+			"MISSION FAILED",
+			"ALERT RAISED\nR TO RESTART",
+			Color(1.0, 0.25, 0.3)
+		)
+
+
+func _show_result(title: String, subtitle: String, color: Color) -> void:
+	result_label.text = "%s\n%s" % [title, subtitle]
+	result_label.add_theme_color_override("font_color", color)
+	result_label.show()

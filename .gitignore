@@ -1,0 +1,8 @@
+# Godot editor cache and imported assets
+.godot/
+*.import
+export_presets.cfg
+
+# Downloaded third-party reference video, not distributable
+docs/reference/*.mp4
+docs/reference/*.vtt

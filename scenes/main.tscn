@@ -1,0 +1,47 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/systems/mission.gd" id="1_mission"]
+[ext_resource type="Script" path="res://scripts/systems/room.gd" id="2_room"]
+[ext_resource type="PackedScene" path="res://scenes/player/player.tscn" id="3_player"]
+[ext_resource type="PackedScene" path="res://scenes/guard/guard.tscn" id="4_guard"]
+[ext_resource type="Script" path="res://ui/radar.gd" id="5_radar"]
+[ext_resource type="Script" path="res://ui/debug_overlay.gd" id="6_debug"]
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_mission")
+
+[node name="Room" type="Node3D" parent="."]
+script = ExtResource("2_room")
+player_scene = ExtResource("3_player")
+guard_scene = ExtResource("4_guard")
+
+[node name="UI" type="CanvasLayer" parent="."]
+
+[node name="Radar" type="Control" parent="UI"]
+layout_mode = 3
+offset_right = 210.0
+offset_bottom = 210.0
+mouse_filter = 2
+script = ExtResource("5_radar")
+
+[node name="DebugOverlay" type="Control" parent="UI"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("6_debug")
+
+[node name="ResultLabel" type="Label" parent="UI"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 34
+horizontal_alignment = 1
+vertical_alignment = 1

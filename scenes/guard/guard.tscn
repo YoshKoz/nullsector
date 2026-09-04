@@ -1,0 +1,52 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/guard/guard.gd" id="1_guard"]
+[ext_resource type="Script" path="res://scripts/guard/vision_sensor.gd" id="2_vision"]
+[ext_resource type="Script" path="res://scripts/guard/hearing_sensor.gd" id="3_hearing"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_guard"]
+radius = 0.3
+height = 1.8
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_guard"]
+radius = 0.3
+height = 1.8
+radial_segments = 12
+rings = 4
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_guard"]
+shading_mode = 0
+albedo_color = Color(0.25, 0.75, 1, 1)
+emission_enabled = true
+emission = Color(0.25, 0.75, 1, 1)
+emission_energy_multiplier = 2.0
+
+[sub_resource type="BoxMesh" id="BoxMesh_guard_facing"]
+size = Vector3(0.14, 0.14, 0.4)
+
+[node name="Guard" type="CharacterBody3D" groups=["guard"]]
+collision_layer = 4
+collision_mask = 1
+script = ExtResource("1_guard")
+
+[node name="Collider" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_guard")
+
+[node name="Body" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="Body"]
+mesh = SubResource("CapsuleMesh_guard")
+material_override = SubResource("StandardMaterial3D_guard")
+
+[node name="Facing" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, -0.35)
+mesh = SubResource("BoxMesh_guard_facing")
+material_override = SubResource("StandardMaterial3D_guard")
+
+[node name="VisionSensor" type="Node3D" parent="."]
+script = ExtResource("2_vision")
+
+[node name="HearingSensor" type="Node3D" parent="."]
+script = ExtResource("3_hearing")
