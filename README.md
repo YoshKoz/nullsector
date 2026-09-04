@@ -25,7 +25,7 @@ editor on KDE Wayland. If the editor misbehaves, run `/usr/bin/godot` directly.
 | Key | Action |
 |---|---|
 | `WASD` | Move (relative to the camera) |
-| Hold toward cover | Press against it and look around its nearest corner |
+| Hold toward cover | Press against it and smoothly look around its nearest corner |
 | `Shift` | Run — fast, and audible across the room |
 | `C` | Toggle crouch |
 | `Z` | Toggle prone — silent, and much harder to see |
@@ -96,7 +96,7 @@ position and size arrays keeps iteration quick and the scene files small.
 godot --headless --path . res://tests/test_stealth.tscn
 ```
 
-72 checks covering the radio-interrupt escape, cover blocking sight, wall-press
+77 checks covering the radio-interrupt escape, cover blocking sight, wall-press
 corner cameras, prone
 defeating detection at range, stance dimensions and speeds, room-scale visual
 landmarks, movement-driven hearing thresholds, the full alert decay chain, and

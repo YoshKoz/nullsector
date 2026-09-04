@@ -1,4 +1,4 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://scripts/systems/mission.gd" id="1_mission"]
 [ext_resource type="Script" path="res://scripts/systems/room.gd" id="2_room"]
@@ -6,6 +6,11 @@
 [ext_resource type="PackedScene" path="res://scenes/guard/guard.tscn" id="4_guard"]
 [ext_resource type="Script" path="res://ui/radar.gd" id="5_radar"]
 [ext_resource type="Script" path="res://ui/debug_overlay.gd" id="6_debug"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxHudRail"]
+bg_color = Color(0.012, 0.027, 0.043, 0.97)
+border_width_left = 2
+border_color = Color(0.15, 0.85, 1, 0.7)
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_mission")
@@ -17,28 +22,81 @@ guard_scene = ExtResource("4_guard")
 
 [node name="UI" type="CanvasLayer" parent="."]
 
-[node name="Radar" type="Control" parent="UI"]
+[node name="HudRail" type="Panel" parent="UI"]
 layout_mode = 3
-offset_right = 210.0
-offset_bottom = 210.0
+anchors_preset = 15
+anchor_left = 1.0
+anchor_top = 0.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -296.0
+grow_horizontal = 0
+grow_vertical = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxHudRail")
+
+[node name="Header" type="Label" parent="UI/HudRail"]
+layout_mode = 0
+offset_left = 22.0
+offset_top = 18.0
+offset_right = 274.0
+offset_bottom = 43.0
+theme_override_colors/font_color = Color(0.3, 1, 0.75, 1)
+theme_override_font_sizes/font_size = 16
+text = "SOLITON / LOCAL TACTICAL"
+
+[node name="Radar" type="Control" parent="UI/HudRail"]
+layout_mode = 0
+offset_left = 26.0
+offset_top = 54.0
+offset_right = 270.0
+offset_bottom = 298.0
 mouse_filter = 2
 script = ExtResource("5_radar")
 
-[node name="DebugOverlay" type="Control" parent="UI"]
-layout_mode = 3
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
+[node name="Separator" type="HSeparator" parent="UI/HudRail"]
+layout_mode = 0
+offset_left = 18.0
+offset_top = 315.0
+offset_right = 278.0
+offset_bottom = 319.0
+
+[node name="DebugHeader" type="Label" parent="UI/HudRail"]
+layout_mode = 0
+offset_left = 22.0
+offset_top = 330.0
+offset_right = 274.0
+offset_bottom = 353.0
+theme_override_colors/font_color = Color(0.15, 0.85, 1, 1)
+theme_override_font_sizes/font_size = 14
+text = "TACTICAL TELEMETRY"
+
+[node name="DebugOverlay" type="Control" parent="UI/HudRail"]
+layout_mode = 0
+offset_left = 18.0
+offset_top = 362.0
+offset_right = 278.0
+offset_bottom = 659.0
 mouse_filter = 2
 script = ExtResource("6_debug")
+
+[node name="Footer" type="Label" parent="UI/HudRail"]
+layout_mode = 0
+offset_left = 22.0
+offset_top = 678.0
+offset_right = 274.0
+offset_bottom = 704.0
+theme_override_colors/font_color = Color(0.35, 0.55, 0.62, 1)
+theme_override_font_sizes/font_size = 11
+text = "NULLSECTOR // TRAINING CHANNEL 01"
+horizontal_alignment = 1
 
 [node name="ResultLabel" type="Label" parent="UI"]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
+offset_right = -296.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2

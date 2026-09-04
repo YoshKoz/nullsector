@@ -33,18 +33,13 @@ func _build_panel() -> void:
 	style.set_content_margin_all(8)
 	_panel.add_theme_stylebox_override("panel", style)
 	add_child(_panel)
-	# The objective occupies the far/top-right of the chamber. Keeping tuning
-	# instrumentation at bottom-right prevents it from hiding the destination.
-	_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT, true)
-	_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_panel.offset_bottom = -16.0
-	_panel.offset_right = -16.0
+	_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	_label = Label.new()
 	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_label.add_theme_font_size_override("font_size", 13)
 	_label.add_theme_color_override("font_color", Color(0.7, 0.95, 1.0))
+	_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_panel.add_child(_label)
 
 
@@ -76,6 +71,7 @@ func _build_3d_draw() -> void:
 func _process(_delta: float) -> void:
 	if Input.is_action_just_pressed("debug_toggle"):
 		visible = not visible
+		AudioDirector.play_ui_switch()
 		if _draw_3d != null:
 			_draw_3d.visible = visible
 	if not visible:
@@ -89,22 +85,21 @@ func _process(_delta: float) -> void:
 
 func _build_text() -> String:
 	var lines: Array[String] = []
-	lines.append("E knock   |   F3 debug   |   R restart   %d fps" % Engine.get_frames_per_second())
-	lines.append("")
+	lines.append("E KNOCK   F3 DEBUG   R RESET")
+	lines.append("PERFORMANCE  %d FPS" % Engine.get_frames_per_second())
 	lines.append(
-		"ALERT   %s   gauge %.1f / %.1f"
+		"\nALERT  %s\nGAUGE  %.1f / %.1f"
 		% [AlertManager.state_name(), AlertManager.gauge, AlertManager.gauge_max]
 	)
-	lines.append("seen by guards: %s" % ("YES" if AlertManager.is_player_seen() else "no"))
+	lines.append("DETECTED  %s" % ("YES" if AlertManager.is_player_seen() else "NO"))
 	if AlertManager.has_last_known:
 		var lk := AlertManager.last_known_position
-		lines.append("last known: (%.1f, %.1f)" % [lk.x, lk.z])
-	lines.append("")
+		lines.append("LAST KNOWN  %.1f, %.1f" % [lk.x, lk.z])
 
 	var player := _get_player() as Player
 	if player != null:
 		lines.append(
-			"PLAYER  %s   %.1f m/s   noise %.1f m   vis x%.2f"
+			"\nPLAYER  %s\nSPEED %.1f M/S  NOISE %.1f M\nVISIBILITY X%.2f"
 			% [
 				player.stance_name(),
 				player.current_speed,
@@ -112,7 +107,6 @@ func _build_text() -> String:
 				player.get_visibility_multiplier(),
 			]
 		)
-	lines.append("")
 
 	for node in get_tree().get_nodes_in_group("guard"):
 		var guard := node as Guard
@@ -123,7 +117,7 @@ func _build_text() -> String:
 		if guard.state == Guard.State.RADIOING:
 			extra = "  radio %.2f / %.2f" % [guard.state_time, guard.radio_time]
 		lines.append(
-			"GUARD   %-10s %s  susp %s %.2f%s"
+			"\nGUARD  %-10s  %s\nSUSP %s %.2f%s"
 			% [
 				guard.state_name(),
 				los,

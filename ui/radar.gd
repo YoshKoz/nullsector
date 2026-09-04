@@ -8,7 +8,6 @@ extends Control
 
 ## How many metres from the player the radar edge represents.
 @export var radar_range_m: float = 22.0
-@export var margin: float = 16.0
 
 const COLOR_BG := Color(0.02, 0.06, 0.09, 0.82)
 const COLOR_BORDER := Color(0.15, 0.85, 1.0, 0.75)
@@ -31,9 +30,7 @@ var _font: Font
 func _ready() -> void:
 	_rng.randomize()
 	_font = ThemeDB.fallback_font
-	position = Vector2(margin, margin)
-	custom_minimum_size = Vector2(210, 210)
-	size = custom_minimum_size
+	custom_minimum_size = Vector2(244, 244)
 
 
 func _process(_delta: float) -> void:

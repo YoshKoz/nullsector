@@ -35,6 +35,7 @@ func _on_goal_reached() -> void:
 	if result != Result.PLAYING:
 		return
 	result = Result.SUCCESS
+	AudioDirector.play_success()
 	_show_result(
 		"MISSION COMPLETE",
 		"UNDETECTED\nR TO RESTART",

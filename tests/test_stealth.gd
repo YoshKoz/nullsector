@@ -224,7 +224,24 @@ func _test_wall_press_switches_to_corner_camera() -> void:
 		absf(_player.wall_corner_position.x + 13.0) < 0.1,
 		"peek selects the closer physical end of the cover block"
 	)
-	_check(_room.peek_camera.current, "corner camera becomes current")
+	_check(_room.peek_camera.current, "blend camera becomes current without a cut")
+	_check(
+		_room.peek_camera.global_transform.is_equal_approx(_room.camera.global_transform),
+		"corner transition begins exactly at the overhead camera"
+	)
+	var overhead_position := _room.camera.global_position
+	_room._update_camera_mode(_room.camera_transition_duration * 0.5)
+	var halfway_position := _room.peek_camera.global_position
+	_check(
+		not halfway_position.is_equal_approx(overhead_position)
+		and not halfway_position.is_equal_approx(_room._peek_target_transform.origin),
+		"camera occupies an intermediate position midway through the transition"
+	)
+	_room._update_camera_mode(_room.camera_transition_duration * 0.5)
+	_check(
+		_room.peek_camera.global_position.is_equal_approx(_room._peek_target_transform.origin),
+		"camera completes the smooth move to the corner view"
+	)
 	_check(
 		_player._camera_relative(Vector2(0.0, -1.0)).is_equal_approx(
 			Basis(Vector3.UP, _room.camera.global_rotation.y) * Vector3(0.0, 0.0, -1.0)
@@ -233,7 +250,15 @@ func _test_wall_press_switches_to_corner_camera() -> void:
 	)
 
 	_player.clear_wall_press()
-	_room._update_camera_mode(0.0)
+	var settled_corner_position := _room.peek_camera.global_position
+	_room._update_camera_mode(1.0 / 60.0)
+	_check(
+		_room.peek_camera.global_position.is_equal_approx(settled_corner_position),
+		"one missed wall-contact frame does not reverse the camera"
+	)
+	_room._update_camera_mode(_room.camera_transition_duration * 0.5)
+	_check(_room.peek_camera.current, "corner camera remains active while blending out")
+	_room._update_camera_mode(_room.camera_transition_duration * 0.5)
 	_check(_room.camera.current, "releasing the wall restores the overhead camera")
 
 

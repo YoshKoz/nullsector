@@ -66,9 +66,17 @@ extends Node3D
 
 ## A high, near-overhead view keeps every alternating opening visible while
 ## retaining enough perspective to read wall height and the guard's facing.
-@export var camera_height: float = 30.0
+@export var camera_height: float = 34.0
 @export var camera_back: float = 7.0
 @export var camera_fov: float = 52.0
+## The HUD owns the right-hand rail, so bias the look target east to keep the
+## complete arena centred in the remaining playfield.
+@export var camera_look_offset_x: float = 4.0
+## Time taken to ease between the overhead and contextual cover views.
+@export var camera_transition_duration: float = 0.55
+## Prevents a single missed wall probe from reversing the camera transition.
+@export var camera_contact_grace: float = 0.08
+@export var peek_camera_fov: float = 58.0
 
 ## Grid palette. The original alternated cyan, gold and green between missions;
 ## this is a single uniform change.
@@ -89,6 +97,9 @@ var player: Player
 var guard: Guard
 var camera: Camera3D
 var peek_camera: Camera3D
+var _peek_blend := 0.0
+var _peek_contact_grace_left := 0.0
+var _peek_target_transform := Transform3D.IDENTITY
 
 var _grid_material: ShaderMaterial
 var _wall_material: ShaderMaterial
@@ -104,6 +115,7 @@ func _ready() -> void:
 	_build_floor()
 	_build_walls()
 	_build_partitions()
+	_build_set_dressing()
 	_build_goal()
 	_build_camera()
 	_spawn_actors()
@@ -120,6 +132,9 @@ func reset() -> void:
 		player.global_position = player_spawn + Vector3.UP * 0.1
 		player.velocity = Vector3.ZERO
 	if is_instance_valid(camera):
+		_peek_blend = 0.0
+		_peek_contact_grace_left = 0.0
+		peek_camera.global_transform = camera.global_transform
 		camera.current = true
 	if is_instance_valid(guard):
 		guard.global_position = guard_spawn + Vector3.UP * 0.1
@@ -260,6 +275,70 @@ func _build_partitions() -> void:
 		_add_block_outline(block, size)
 
 
+## A sparse set of readable industrial props gives the repeated cover blocks
+## identities without turning the VR chamber into a conventional space level.
+## They are display-only and sit above collision, so stealth routes stay exact.
+func _build_set_dressing() -> void:
+	var dressing := Node3D.new()
+	dressing.name = "SetDressing"
+	add_child(dressing)
+	_add_space_prop(
+		dressing,
+		"OperationsTerminal",
+		"res://assets/models/kenney_space_kit/desk_computer.glb",
+		Vector3(-8.0, 3.64, 5.5),
+		Vector3(2.0, 0.0, 1.5),
+		3.2,
+		0.0
+	)
+	_add_space_prop(
+		dressing,
+		"PowerGenerator",
+		"res://assets/models/kenney_space_kit/machine_generator.glb",
+		Vector3(-2.5, 3.64, -1.0),
+		Vector3(1.95, 0.0, 1.4375),
+		3.4,
+		PI * 0.5
+	)
+	_add_space_prop(
+		dressing,
+		"SupplyRail",
+		"res://assets/models/kenney_space_kit/barrels_rail.glb",
+		Vector3(8.0, 3.64, -1.0),
+		Vector3(2.0, 0.0, 1.5),
+		3.4,
+		-PI * 0.5
+	)
+
+
+func _add_space_prop(
+	parent: Node3D,
+	prop_name: String,
+	resource_path: String,
+	position: Vector3,
+	model_origin: Vector3,
+	scale_factor: float,
+	yaw: float
+) -> void:
+	var scene := load(resource_path) as PackedScene
+	if scene == null:
+		push_warning("Could not load set-dressing asset: %s" % resource_path)
+		return
+	var anchor := Node3D.new()
+	anchor.name = prop_name
+	anchor.position = position
+	anchor.rotation.y = yaw
+	anchor.scale = Vector3.ONE * scale_factor
+	parent.add_child(anchor)
+	var model := scene.instantiate() as Node3D
+	if model == null:
+		return
+	# Kenney's kit shares one atlas-space origin. Rebase each selected model so
+	# rotations happen around its footprint and its lowest point rests on cover.
+	model.position = -model_origin
+	anchor.add_child(model)
+
+
 ## Hot top edges make the obstacle silhouette readable from the fixed camera.
 ## Only the four upper edges are needed: they evoke the reference's luminous
 ## wireframe volumes without multiplying geometry on faces the player cannot see.
@@ -364,51 +443,68 @@ func _build_camera() -> void:
 	camera.fov = camera_fov
 	add_child(camera)
 	# Safe here: the camera is in the tree and the target is never its own origin.
-	camera.look_at(Vector3.ZERO, Vector3.UP)
+	camera.look_at(Vector3(camera_look_offset_x, 0.0, 0.0), Vector3.UP)
 
 	peek_camera = Camera3D.new()
 	peek_camera.name = "CornerPeekCamera"
 	peek_camera.current = false
-	peek_camera.fov = 58.0
+	peek_camera.fov = peek_camera_fov
 	peek_camera.near = 0.08
 	add_child(peek_camera)
 
 
-## Metal Gear-style contextual view: pressing into cover cuts close behind the
-## operative and aims beyond the nearest end of that specific obstacle.
+## Metal Gear-style contextual view: pressing into cover smoothly moves from
+## overhead to close behind the operative and aims beyond the nearest end.
 func _update_camera_mode(delta: float) -> void:
 	if not is_instance_valid(player) or not is_instance_valid(peek_camera):
 		return
-	if not player.is_wall_pressed:
-		if peek_camera.current:
-			camera.current = true
+
+	if player.is_wall_pressed:
+		_peek_contact_grace_left = camera_contact_grace
+		var toward_corner := player.wall_corner_position - player.global_position
+		toward_corner.y = 0.0
+		if toward_corner.length_squared() < 0.001:
+			toward_corner = Vector3.UP.cross(player.wall_normal)
+		toward_corner = toward_corner.normalized()
+
+		var desired_position := (
+			player.global_position
+			- toward_corner * 1.7
+			+ player.wall_normal * 2.15
+			+ Vector3.UP * 2.55
+		)
+		var look_target := (
+			player.wall_corner_position
+			+ toward_corner * 2.4
+			+ player.wall_normal * 0.3
+			+ Vector3.UP * 0.9
+		)
+		_peek_target_transform = Transform3D(Basis.IDENTITY, desired_position).looking_at(
+			look_target, Vector3.UP
+		)
+
+	else:
+		_peek_contact_grace_left = maxf(_peek_contact_grace_left - delta, 0.0)
+
+	var wants_peek := player.is_wall_pressed or _peek_contact_grace_left > 0.0
+	var target_blend := 1.0 if wants_peek else 0.0
+	var blend_speed := 1.0 / maxf(camera_transition_duration, 0.01)
+	_peek_blend = move_toward(_peek_blend, target_blend, delta * blend_speed)
+
+	if _peek_blend <= 0.0 and not wants_peek:
+		peek_camera.global_transform = camera.global_transform
+		peek_camera.fov = camera.fov
+		camera.current = true
 		return
 
-	var toward_corner := player.wall_corner_position - player.global_position
-	toward_corner.y = 0.0
-	if toward_corner.length_squared() < 0.001:
-		toward_corner = Vector3.UP.cross(player.wall_normal)
-	toward_corner = toward_corner.normalized()
-
-	var desired_position := (
-		player.global_position
-		- toward_corner * 1.7
-		+ player.wall_normal * 2.15
-		+ Vector3.UP * 2.55
+	# Smoothstep removes the abrupt acceleration at both ends of the move. The
+	# contextual camera becomes current while still exactly overlapping the
+	# overhead camera, so changing cameras never causes a visible cut.
+	var eased_blend := _peek_blend * _peek_blend * (3.0 - 2.0 * _peek_blend)
+	peek_camera.global_transform = camera.global_transform.interpolate_with(
+		_peek_target_transform, eased_blend
 	)
-	var look_target := (
-		player.wall_corner_position
-		+ toward_corner * 2.4
-		+ player.wall_normal * 0.3
-		+ Vector3.UP * 0.9
-	)
-
-	if not peek_camera.current or delta <= 0.0:
-		peek_camera.global_position = desired_position
-	else:
-		var weight := 1.0 - exp(-9.0 * delta)
-		peek_camera.global_position = peek_camera.global_position.lerp(desired_position, weight)
-	peek_camera.look_at(look_target, Vector3.UP)
+	peek_camera.fov = lerpf(camera.fov, peek_camera_fov, eased_blend)
 	peek_camera.current = true
 
 
