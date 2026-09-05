@@ -31,11 +31,6 @@ const KNOCK_COOLDOWN := 0.8
 const WALL_PRESS_RANGE := 0.95
 const WALL_PRESS_ENTER_DOT := 0.62
 const WALL_PRESS_HOLD_DOT := 0.3
-## A wall's two ends are equidistant at its midpoint, so picking the nearer one
-## every frame makes the camera whip between them whenever the operative edges
-## across the middle. Once a corner is chosen it is kept until the other is this
-## much closer, which turns a jitter into one deliberate switch.
-const WALL_CORNER_SWITCH_MARGIN := 1.25
 
 ## Multiplies a guard's sight range. Crawling is what makes cover-less
 ## approaches possible.
@@ -319,14 +314,15 @@ func _nearest_wall_corner(body: StaticBody3D, hit_position: Vector3) -> Vector3:
 	var second_dist := global_position.distance_to(second_global)
 	var nearest := first_global if first_dist <= second_dist else second_global
 
-	# Already committed to one of these two ends: hold it until the other is
-	# clearly closer, so crossing the midpoint cannot oscillate the camera.
+	# The original MGS corner view behaves like a discrete authored shot. Once an
+	# end is selected, keep it for this wall press; release and press again to
+	# compose a view from the other end.
 	if is_wall_pressed:
 		var held_first := wall_corner_position.is_equal_approx(first_global)
 		var held_second := wall_corner_position.is_equal_approx(second_global)
-		if held_first and second_dist > first_dist - WALL_CORNER_SWITCH_MARGIN:
+		if held_first:
 			return first_global
-		if held_second and first_dist > second_dist - WALL_CORNER_SWITCH_MARGIN:
+		if held_second:
 			return second_global
 	return nearest
 

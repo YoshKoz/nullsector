@@ -45,6 +45,8 @@ func _run() -> void:
 
 	if _player == null or _guard == null:
 		push_error("Scene did not spawn player and guard")
+		AudioDirector.shutdown()
+		await get_tree().create_timer(0.2).timeout
 		get_tree().quit(1)
 		return
 
@@ -72,6 +74,8 @@ func _run() -> void:
 		print("PASS  %d/%d checks" % [_checks, _checks])
 	else:
 		print("FAIL  %d of %d checks failed" % [_failures, _checks])
+	AudioDirector.shutdown()
+	await get_tree().create_timer(0.2).timeout
 	get_tree().quit(1 if _failures > 0 else 0)
 
 
@@ -317,7 +321,7 @@ func _test_wall_press_switches_to_corner_camera() -> void:
 	var settled := _room.peek_camera.global_position
 	_check(
 		not settled.is_equal_approx(overhead_position),
-		"camera completes the smooth move to the corner view"
+		"camera completes the quick shift to the corner view"
 	)
 	_room._update_camera_mode(1.0 / 60.0)
 	_check(
@@ -345,9 +349,8 @@ func _test_wall_press_switches_to_corner_camera() -> void:
 	_test_corner_camera_stays_in_the_room()
 
 
-## Three defects that all showed up as the level misbehaving rather than as an
-## error: the camera flipping between a wall's two ends, cutting instead of
-## panning when it does, and settling inside solid geometry.
+## The corner composition must follow the player smoothly without switching
+## ends during a press or settling inside solid geometry.
 func _test_corner_camera_stays_in_the_room() -> void:
 	_scenario("the corner camera holds one end of the cover and stays outside walls")
 	_reset()
@@ -371,23 +374,27 @@ func _test_corner_camera_stays_in_the_room() -> void:
 			corner_before = _player.wall_corner_position
 	_check(switches == 0, "edging across the wall's midpoint never flips the watched end (%d)" % switches)
 
-	# Walking a clear two metres past the midpoint should still commit, once.
+	# Walking well past the midpoint keeps the original authored shot. This is
+	# deliberately not a tracking pan: release and press again to choose anew.
 	_player.global_position = Vector3(-2.6, 0.1, 1.45)
 	_player.clear_wall_press()
 	_player._update_wall_press(press)
 	var start_corner: Vector3 = _player.wall_corner_position
-	var worst_yaw_step := 0.0
-	var previous_yaw := INF
+	_room._update_camera_mode(_room.camera_transition_duration)
+	var previous_camera := _room.peek_camera.global_transform
+	var worst_camera_step := 0.0
+	var total_camera_travel := 0.0
 	var inside_solid := ""
-	for i in 200:
+	# Stay within Partition4's -6..1 span; leaving the wall correctly exits the
+	# press and returns to the overhead camera, which is a separate behaviour.
+	for i in 80:
 		_player.global_position.x += 0.02
 		_player._update_wall_press(press)
 		_room._update_camera_mode(1.0 / 60.0)
-		var forward: Vector3 = -_room.peek_camera.global_transform.basis.z
-		var yaw := atan2(-forward.x, -forward.z)
-		if previous_yaw != INF:
-			worst_yaw_step = maxf(worst_yaw_step, absf(angle_difference(previous_yaw, yaw)))
-		previous_yaw = yaw
+		var camera_step := _room.peek_camera.global_position.distance_to(previous_camera.origin)
+		worst_camera_step = maxf(worst_camera_step, camera_step)
+		total_camera_travel += camera_step
+		previous_camera = _room.peek_camera.global_transform
 		# Only the settled view matters. The camera crosses a block's top corner
 		# on its way down from overhead, which is a fast transit, not a resting
 		# place, and clamping it there would drag the overhead camera too.
@@ -396,12 +403,13 @@ func _test_corner_camera_stays_in_the_room() -> void:
 			if solid != "":
 				inside_solid = solid
 	_check(
-		not _player.wall_corner_position.is_equal_approx(start_corner),
-		"walking well past the midpoint does commit to the far end"
+		_player.wall_corner_position.is_equal_approx(start_corner),
+		"walking along cover keeps the initially selected corner"
 	)
 	_check(
-		rad_to_deg(worst_yaw_step) < 20.0,
-		"changing ends pans instead of cutting (worst step %.1f deg)" % rad_to_deg(worst_yaw_step)
+		total_camera_travel > 0.25 and worst_camera_step < 0.06,
+		"corner shot follows smoothly (travel %.3f m, worst step %.3f m)"
+		% [total_camera_travel, worst_camera_step]
 	)
 	_check(
 		inside_solid == "",
@@ -447,6 +455,7 @@ func _test_pressed_camera_never_oscillates() -> void:
 		_room._peek_blend = 0.0
 		_room._peek_contact_grace_left = 0.0
 		_room._peek_clamp_fraction = 1.0
+		_room._peek_latched = false
 		_room._peek_target_transform = _room.camera.global_transform
 		var previous := Vector3.ZERO
 		var max_step := 0.0

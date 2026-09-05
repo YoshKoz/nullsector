@@ -98,13 +98,26 @@ func _build_text() -> String:
 
 	var player := _get_player() as Player
 	if player != null:
+		var position := player.global_position
 		lines.append(
-			"\nPLAYER  %s\nSPEED %.1f M/S  NOISE %.1f M\nVISIBILITY X%.2f"
+			(
+				"\nPLAYER  %s"
+				+ "\nPOSITION  X %+.2f  Y %+.2f  Z %+.2f"
+				+ "\nVELOCITY  X %+.2f  Z %+.2f"
+				+ "\nSPEED %.1f M/S  NOISE %.1f M"
+				+ "\nVISIBILITY X%.2f  COVER %s"
+			)
 			% [
 				player.stance_name(),
+				position.x,
+				position.y,
+				position.z,
+				player.velocity.x,
+				player.velocity.z,
 				player.current_speed,
 				player.get_noise_radius(),
 				player.get_visibility_multiplier(),
+				"YES" if player.is_wall_pressed else "NO",
 			]
 		)
 

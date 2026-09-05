@@ -51,6 +51,8 @@ func _run() -> void:
 	await _shot("03_alert")
 
 	print("screenshots written to %s" % _out_dir)
+	AudioDirector.shutdown()
+	await get_tree().create_timer(0.2).timeout
 	get_tree().quit(0)
 
 
