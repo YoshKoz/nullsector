@@ -9,16 +9,18 @@ extends Control
 ## How many metres from the player the radar edge represents.
 @export var radar_range_m: float = 22.0
 
-const COLOR_BG := Color(0.02, 0.06, 0.09, 0.82)
-const COLOR_BORDER := Color(0.15, 0.85, 1.0, 0.75)
-const COLOR_GRID := Color(0.15, 0.85, 1.0, 0.12)
-const COLOR_ROOM_EDGE := Color(0.15, 0.85, 1.0, 0.58)
-const COLOR_COVER := Color(0.15, 0.85, 1.0, 0.38)
-const COLOR_PLAYER := Color(0.3, 1.0, 0.6)
-const COLOR_GUARD := Color(1.0, 0.35, 0.35)
-const COLOR_CONE := Color(1.0, 0.35, 0.35, 0.22)
-const COLOR_CONE_HOT := Color(1.0, 0.8, 0.2, 0.38)
-const COLOR_JAM := Color(1.0, 0.3, 0.25)
+# The radar reads the same sensor the view does, so it uses the same rule:
+# structure is cold blue and anything alive is on the heat ramp.
+const COLOR_BG := Color(0.01, 0.02, 0.04, 0.86)
+const COLOR_BORDER := Color(0.36, 0.60, 0.84, 0.78)
+const COLOR_GRID := Color(0.36, 0.60, 0.84, 0.13)
+const COLOR_ROOM_EDGE := Color(0.36, 0.60, 0.84, 0.60)
+const COLOR_COVER := Color(0.30, 0.50, 0.74, 0.34)
+const COLOR_PLAYER := Color(1.0, 0.98, 0.88)
+const COLOR_GUARD := Color(1.0, 0.48, 0.10)
+const COLOR_CONE := Color(1.0, 0.48, 0.10, 0.20)
+const COLOR_CONE_HOT := Color(1.0, 0.82, 0.22, 0.40)
+const COLOR_JAM := Color(0.98, 0.24, 0.16)
 
 const CONE_SEGMENTS := 18
 
@@ -67,7 +69,7 @@ func _draw_contacts(centre: Vector2, radius: float) -> void:
 	if player == null:
 		return
 	var origin := player.global_position
-	_draw_room_geometry(centre, radius, scale_px, origin)
+	_draw_room_geometry(centre, scale_px, origin)
 
 	for node in get_tree().get_nodes_in_group("guard"):
 		var guard := node as Guard
@@ -78,7 +80,7 @@ func _draw_contacts(centre: Vector2, radius: float) -> void:
 		if flat.length() > radar_range_m * 1.35:
 			continue
 		var guard_px: Vector2 = centre + flat * scale_px
-		_draw_cone(guard_px, guard, scale_px, radius, centre)
+		_draw_cone(guard_px, guard, scale_px)
 		# Guards just outside the window still get a cone but no blip.
 		if flat.length() <= radar_range_m:
 			draw_circle(guard_px, 4.0, COLOR_GUARD)
@@ -89,9 +91,7 @@ func _draw_contacts(centre: Vector2, radius: float) -> void:
 
 ## The arena is part of the stealth information: without its cover blocks the
 ## guard cones are hard to interpret and the alternate routes look accidental.
-func _draw_room_geometry(
-	centre: Vector2, radius: float, scale_px: float, origin: Vector3
-) -> void:
+func _draw_room_geometry(centre: Vector2, scale_px: float, origin: Vector3) -> void:
 	var room := get_tree().get_first_node_in_group("room") as Room
 	if room == null:
 		return
@@ -101,7 +101,6 @@ func _draw_room_geometry(
 		Rect2(-half_room, room.room_size),
 		origin,
 		centre,
-		radius,
 		scale_px,
 		COLOR_ROOM_EDGE,
 		2.0
@@ -109,14 +108,13 @@ func _draw_room_geometry(
 
 	var count: int = mini(room.partition_positions.size(), room.partition_sizes.size())
 	for i in count:
-		var position: Vector3 = room.partition_positions[i]
+		var block_position: Vector3 = room.partition_positions[i]
 		var block_size: Vector3 = room.partition_sizes[i]
 		var half_size := Vector2(block_size.x, block_size.z) * 0.5
 		_draw_world_rect(
-			Rect2(Vector2(position.x, position.z) - half_size, half_size * 2.0),
+			Rect2(Vector2(block_position.x, block_position.z) - half_size, half_size * 2.0),
 			origin,
 			centre,
-			radius,
 			scale_px,
 			COLOR_COVER,
 			1.5
@@ -127,7 +125,6 @@ func _draw_world_rect(
 	rect: Rect2,
 	origin: Vector3,
 	centre: Vector2,
-	radius: float,
 	scale_px: float,
 	color: Color,
 	width: float
@@ -140,7 +137,7 @@ func _draw_world_rect(
 	])
 	for i in 4:
 		_draw_world_segment(
-			corners[i], corners[(i + 1) % 4], origin, centre, radius, scale_px, color, width
+			corners[i], corners[(i + 1) % 4], origin, centre, scale_px, color, width
 		)
 
 
@@ -149,7 +146,6 @@ func _draw_world_segment(
 	world_b: Vector2,
 	origin: Vector3,
 	centre: Vector2,
-	radius_px: float,
 	scale_px: float,
 	color: Color,
 	width: float
@@ -182,7 +178,7 @@ func _clip_segment_to_circle(a: Vector2, b: Vector2, radius: float) -> PackedVec
 	return PackedVector2Array([a + direction * first, a + direction * last])
 
 
-func _draw_cone(guard_px: Vector2, guard: Guard, scale_px: float, radius: float, centre: Vector2) -> void:
+func _draw_cone(guard_px: Vector2, guard: Guard, scale_px: float) -> void:
 	var sensor := guard.vision
 	if sensor == null:
 		return

@@ -41,7 +41,7 @@ var state_time: float = 0.0
 
 @onready var vision: VisionSensor = $VisionSensor
 @onready var hearing: HearingSensor = $HearingSensor
-@onready var _mesh: MeshInstance3D = $Body/Mesh
+@onready var _body: Node3D = $Body
 
 var _waypoint_index: int = 0
 var _pause_timer: float = 0.0
@@ -49,21 +49,28 @@ var _target_point: Vector3 = Vector3.ZERO
 var _has_target: bool = false
 var _look_timer: float = 0.0
 var _search_elapsed: float = 0.0
-var _material: StandardMaterial3D
+var _material: ShaderMaterial
 var _rng := RandomNumberGenerator.new()
 
-const COLOR_CALM := Color(0.25, 0.75, 1.0)
-const COLOR_SUSPICIOUS := Color(1.0, 0.78, 0.2)
-const COLOR_RADIO := Color(1.0, 0.45, 0.1)
-const COLOR_HOSTILE := Color(1.0, 0.18, 0.22)
+## Body temperature by state, on the sensor's 0..1 scale.
+##
+## This is the whole threat readout. On a thermal image the player has no HUD
+## telling them what a guard is thinking, so the guard has to run visibly hotter
+## as it works: an idle patrol is merely warm, one that has seen something is
+## glowing, and one hunting is near the top of the scale. Every value sits below
+## the operative's own 0.95 so the player can always find themselves.
+const HEAT_CALM := 0.50
+const HEAT_SUSPICIOUS := 0.68
+const HEAT_RADIO := 0.78
+const HEAT_HOSTILE := 0.88
 
 
 func _ready() -> void:
 	add_to_group("guard")
 	_rng.randomize()
-	if _mesh.material_override != null:
-		_material = (_mesh.material_override as StandardMaterial3D).duplicate()
-		_mesh.material_override = _material
+	# One shared material across every part of the body, so a state change heats
+	# the whole guard rather than just whichever piece happened to be the mesh.
+	_material = _shared_body_material()
 	vision.player_spotted.connect(_on_player_spotted)
 	hearing.noise_heard.connect(_on_noise_heard)
 	AlertManager.state_changed.connect(_on_alert_state_changed)
@@ -221,11 +228,11 @@ func _on_player_spotted() -> void:
 		_set_state(State.RADIOING)
 
 
-func _on_noise_heard(position: Vector3) -> void:
+func _on_noise_heard(noise_position: Vector3) -> void:
 	# A noise never outranks having actual eyes on the player.
 	if state == State.RADIOING or state == State.CHASE or state == State.SEARCH:
 		return
-	_target_point = position
+	_target_point = noise_position
 	_has_target = true
 	_set_state(State.SUSPICIOUS)
 
@@ -310,8 +317,16 @@ func _pick_search_point() -> Vector3:
 
 
 func _set_state(new_state: State) -> void:
+	var was_radioing := state == State.RADIOING
 	state = new_state
 	state_time = 0.0
+	# The escape window is the mechanic the whole demo tests, so it gets its own
+	# start and cancel cues. Reaching CHASE means the call landed, and the alarm
+	# already covers that.
+	if new_state == State.RADIOING:
+		AudioDirector.play_radio_call()
+	elif was_radioing and new_state != State.CHASE:
+		AudioDirector.play_radio_cancelled()
 	match new_state:
 		State.SUSPICIOUS:
 			_look_timer = 0.0
@@ -324,19 +339,35 @@ func _set_state(new_state: State) -> void:
 			_has_target = false
 
 
+## Duplicates the body material once and re-applies it to every mesh under Body,
+## so all the parts share a single instance that can be heated in one write.
+func _shared_body_material() -> ShaderMaterial:
+	var meshes: Array[Node] = _body.find_children("*", "MeshInstance3D", true, false)
+	var shared: ShaderMaterial = null
+	for node in meshes:
+		var mesh_instance: MeshInstance3D = node
+		if shared == null:
+			var source := mesh_instance.material_override as ShaderMaterial
+			if source == null:
+				return null
+			shared = source.duplicate() as ShaderMaterial
+		mesh_instance.material_override = shared
+	return shared
+
+
 func _update_color() -> void:
 	if _material == null:
 		return
-	var color := COLOR_CALM
+	var heat := HEAT_CALM
 	match state:
 		State.SUSPICIOUS:
-			color = COLOR_SUSPICIOUS
+			heat = HEAT_SUSPICIOUS
 		State.RADIOING:
-			color = COLOR_RADIO
+			heat = HEAT_RADIO
 		State.CHASE, State.SEARCH:
-			color = COLOR_HOSTILE
+			heat = HEAT_HOSTILE
 		_:
-			# Warm toward orange as suspicion climbs, so the player can read it.
-			color = COLOR_CALM.lerp(COLOR_SUSPICIOUS, vision.suspicion)
-	_material.albedo_color = color
-	_material.emission = color
+			# Warms as suspicion climbs, so the player can read how close they
+			# are to being called in before it happens.
+			heat = lerpf(HEAT_CALM, HEAT_SUSPICIOUS, vision.suspicion)
+	_material.set_shader_parameter("heat", heat)

@@ -15,6 +15,13 @@ var _out_dir: String = "/tmp"
 func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		_out_dir = arg
+	# Saving into a directory that does not exist fails per-file with a bare
+	# "error 7", so create it up front instead.
+	var err := DirAccess.make_dir_recursive_absolute(_out_dir)
+	if err != OK and not DirAccess.dir_exists_absolute(_out_dir):
+		push_error("could not create output directory %s (error %d)" % [_out_dir, err])
+		get_tree().quit(1)
+		return
 	_run.call_deferred()
 
 
@@ -63,11 +70,11 @@ func _wait_for_alert(timeout_seconds: float) -> void:
 	push_error("alert was never raised within %.1fs" % timeout_seconds)
 
 
-func _shot(name: String) -> void:
+func _shot(shot_name: String) -> void:
 	# Wait for the frame to actually be drawn before reading it back.
 	await RenderingServer.frame_post_draw
 	var image := get_viewport().get_texture().get_image()
-	var path := "%s/%s.png" % [_out_dir, name]
+	var path := "%s/%s.png" % [_out_dir, shot_name]
 	var err := image.save_png(path)
 	if err != OK:
 		push_error("could not write %s (error %d)" % [path, err])

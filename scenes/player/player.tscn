@@ -1,26 +1,32 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=9 format=3]
 
 [ext_resource type="Script" path="res://scripts/player/player.gd" id="1_player"]
+[ext_resource type="Shader" path="res://shaders/thermal_heat.gdshader" id="2_heat"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
 radius = 0.25
 height = 1.8
 
-[sub_resource type="CapsuleMesh" id="CapsuleMesh_player"]
-radius = 0.25
-height = 1.8
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_player"]
+shader = ExtResource("2_heat")
+shader_parameter/heat = 0.95
+shader_parameter/edge_cooling = 0.26
+shader_parameter/radiance = 1.5
+
+[sub_resource type="BoxMesh" id="BoxMesh_player_torso"]
+size = Vector3(0.36, 0.86, 0.28)
+
+[sub_resource type="SphereMesh" id="SphereMesh_player_head"]
+radius = 0.15
+height = 0.3
 radial_segments = 12
-rings = 4
+rings = 6
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_player"]
-shading_mode = 0
-albedo_color = Color(0.25, 1, 0.6, 1)
-emission_enabled = true
-emission = Color(0.2, 1, 0.55, 1)
-emission_energy_multiplier = 2.0
+[sub_resource type="PrismMesh" id="PrismMesh_player_prow"]
+size = Vector3(0.5, 0.62, 0.16)
 
-[sub_resource type="BoxMesh" id="BoxMesh_facing"]
-size = Vector3(0.12, 0.12, 0.35)
+[sub_resource type="BoxMesh" id="BoxMesh_player_legs"]
+size = Vector3(0.26, 0.72, 0.24)
 
 [node name="Player" type="CharacterBody3D" groups=["player"]]
 collision_layer = 2
@@ -35,10 +41,21 @@ shape = SubResource("CapsuleShape3D_player")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
 
 [node name="Mesh" type="MeshInstance3D" parent="Body"]
-mesh = SubResource("CapsuleMesh_player")
-material_override = SubResource("StandardMaterial3D_player")
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.16, 0)
+mesh = SubResource("BoxMesh_player_torso")
+material_override = SubResource("ShaderMaterial_player")
+
+[node name="Head" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.74, 0)
+mesh = SubResource("SphereMesh_player_head")
+material_override = SubResource("ShaderMaterial_player")
+
+[node name="Legs" type="MeshInstance3D" parent="Body"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.54, 0)
+mesh = SubResource("BoxMesh_player_legs")
+material_override = SubResource("ShaderMaterial_player")
 
 [node name="Facing" type="MeshInstance3D" parent="Body"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.35, -0.3)
-mesh = SubResource("BoxMesh_facing")
-material_override = SubResource("StandardMaterial3D_player")
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.3, -0.22)
+mesh = SubResource("PrismMesh_player_prow")
+material_override = SubResource("ShaderMaterial_player")

@@ -1,7 +1,7 @@
 # NULLSECTOR
 
-A VR infiltration training simulator, built in Godot 4.7. Original IP, inspired
-by the structure of *Metal Gear Solid: VR Missions* (1999).
+A thermal-sensor infiltration simulator, built in Godot 4.7. Original IP,
+inspired by the structure of *Metal Gear Solid: VR Missions* (1999).
 
 **Milestone 1 is a tech demo**: one room, one guard, one goal. It exists to
 answer a single question — does the stealth loop feel right? — before any
@@ -36,6 +36,58 @@ editor on KDE Wayland. If the editor misbehaves, run `/usr/bin/godot` directly.
 Reach the green goal marker. Raising the alarm fails the mission; in a sneaking
 mission there is no fighting your way out.
 
+## The look
+
+The facility is rendered as a **thermal sensor image**. Structure is cold and
+sits a hair above black; the only bright things in frame are the ones giving off
+heat. That is not decoration, it is the readability model:
+
+- **Threat is temperature.** A guard runs hotter the more alert it is, from a
+  merely warm patrol through to near white-hot while hunting. There is no HUD
+  element for guard state because the guard *is* the readout.
+- **You are the hottest thing in the room**, so you can always find yourself.
+- **Cold means solid.** Cover reads as a cold mass with a lit top face; powered
+  machinery reads warm. Warm scenery is never cover.
+- **The extraction gate is cold and bright** — open air on the far side of it —
+  so it can never be mistaken for a body or a machine.
+
+Colour comes from the standard ironbow thermographic ramp, weighted so the
+violet end stays narrow. Two shaders carry the whole look and neither needs a
+texture or a UV: `thermal_surface` for cold geometry, `thermal_heat` for
+anything that radiates.
+
+## Areas
+
+The facility is a list of areas. Area 0 is the hand-tuned training chamber the
+stealth loop was built against; everything after it is generated from a fixed
+seed, so the same index yields the same layout on every machine and in every
+test run.
+
+```gdscript
+LevelLibrary.area(3)                                     # a specific area
+LevelGenerator.generate(seed, LevelGenerator.Archetype.CHAMBERS)
+```
+
+Three archetypes lay out shapes known to work, and the seed only moves pieces
+within them: `OFFSET_ROWS` (staggered rows you weave through), `CORRIDOR_GRID`
+(a lattice of short sightlines and many routes) and `CHAMBERS` (sub-rooms joined
+by doorways). Generation is deliberately not free-form — unconstrained random
+boxes reliably produce layouts with no readable routes and no sightline breaks.
+
+Nothing is trusted on faith. `LevelGenerator.validate()` re-derives the
+guarantees from the finished data and `generate()` re-rolls until they hold:
+
+| Guarantee | How it is checked |
+|---|---|
+| The goal is reachable | Flood fill across the free floor from the spawn |
+| Every patrol leg is walkable | Straight-line sampling against grown cover |
+| Nothing spawns inside cover | Point-in-rect against every block |
+| There is somewhere to hide | Cover density between 12% and 42% of the floor |
+| Crossing is a real traverse | Spawn-to-goal at least 55% of the room diagonal |
+
+Set `area_index` on the `Room` node to pick an area, or assign a
+`LevelDefinition` to `level` directly to build one by hand.
+
 ## The mechanic that matters
 
 Being seen is not an instant loss. A guard who spots you stops and makes a
@@ -44,7 +96,10 @@ go on alert. Break line of sight before it lands and the alert is cancelled —
 the guard drops into a search instead.
 
 That single rule is what separates this from generic stealth, and it is the main
-thing Milestone 1 is testing.
+thing Milestone 1 is testing. The call is audible: repeating radio blips run for
+as long as a guard holds it, and a distinct cue fires the moment it is broken,
+so the escape window can be played by ear instead of by watching the guard's
+colour.
 
 ## Detection model
 
@@ -79,16 +134,30 @@ scenes/          main, player and guard scenes
 scripts/
   player/        stance-driven character controller
   guard/         FSM, vision sensor, hearing sensor
-  systems/       AlertManager and NoiseBus autoloads, procedural room, mission rules
+  systems/       AlertManager and NoiseBus autoloads, level framework, room builder, mission rules
 ui/              radar, debug overlay
-shaders/         world-space triplanar grid
+shaders/         thermal surface and heat ramp, prop rim light
+assets/          CC0 models and audio (see assets/THIRD_PARTY.md)
 tests/           headless verification and screenshot harnesses
 ```
 
-The room is generated in code rather than hand-placed, because every surface is
-an untextured box driven by one world-space grid shader. Three long partitions
-with alternating openings form a compact S-route stealth puzzle; editing their
-position and size arrays keeps iteration quick and the scene files small.
+Geometry is built in code from a `LevelDefinition` rather than hand-placed,
+because every surface is an untextured box and the layout is data. `Room` is the
+only thing that turns a definition into geometry, which is what lets a level be
+generated and validated in a headless test with no scene tree.
+
+## Assets
+
+Everything shipped is CC0: sci-fi hardware from Quaternius' Modular Sci-Fi
+MegaKit, sound from rubberduck's CC0 packs on OpenGameArt. `THIRD_PARTY.md`
+lists every file and where it came from.
+
+Imported models are stripped of their own textures and materials and re-lit by
+`shaders/vr_prop.gdshader`, a rim-light pass with no scene lights involved. That
+keeps detailed geometry inside the untextured VR aesthetic rather than beside
+it, and it does the same job for the props that the grid shader does for the
+room. Set dressing is amber where cover is cyan, which is also the tell that
+tells the player what is and is not solid: none of it has collision.
 
 ## Tests
 
@@ -96,11 +165,16 @@ position and size arrays keeps iteration quick and the scene files small.
 godot --headless --path . res://tests/test_stealth.tscn
 ```
 
-77 checks covering the radio-interrupt escape, cover blocking sight, wall-press
+108 checks covering the radio-interrupt escape, cover blocking sight, wall-press
 corner cameras, prone
 defeating detection at range, stance dimensions and speeds, room-scale visual
-landmarks, movement-driven hearing thresholds, the full alert decay chain, and
-mission win/lose. Exits non-zero on failure.
+landmarks, set dressing loading without adding collision or clipping through
+walls, the corner camera holding one end of its cover and staying out of solid
+geometry, movement-driven hearing thresholds, the full alert decay chain,
+mission win/lose, and the level framework: every area validating, the same seed
+reproducing the same layout, 60 generated seeds all being playable, and the
+validator actually rejecting sealed goals, unreachable exits, bare floors and
+trivial spawns. Exits non-zero on failure.
 
 For a visual check, which also proves the shader compiles (headless never
 builds shaders):
@@ -112,8 +186,12 @@ godot --path . res://tests/screenshot.tscn -- ~/tmp/nullsector-shots
 ## Deliberately not here yet
 
 Weapons, mission select, briefings, unlock progression, ranking and timers,
-character models and animation, CQC, first-person view,
-multi-room camera handoff, and navmesh pathfinding.
+rigged character models and animation, CQC, first-person view, multi-room camera
+handoff, and navmesh pathfinding.
+
+There is one open rendering bug: bodies standing within about three metres of
+the west or north shell wall are not drawn from the fixed camera. It is worked
+around rather than fixed, and written up in `docs/known-issues.md`.
 
 `NavigationAgent3D` is skipped on purpose. It is still flagged experimental in
 4.7 and carries live bugs around gravity and finished-path detection. One flat

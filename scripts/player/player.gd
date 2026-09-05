@@ -31,6 +31,11 @@ const KNOCK_COOLDOWN := 0.8
 const WALL_PRESS_RANGE := 0.95
 const WALL_PRESS_ENTER_DOT := 0.62
 const WALL_PRESS_HOLD_DOT := 0.3
+## A wall's two ends are equidistant at its midpoint, so picking the nearer one
+## every frame makes the camera whip between them whenever the operative edges
+## across the middle. Once a corner is chosen it is kept until the other is this
+## much closer, which turns a jitter into one deliberate switch.
+const WALL_CORNER_SWITCH_MARGIN := 1.25
 
 ## Multiplies a guard's sight range. Crawling is what makes cover-less
 ## approaches possible.
@@ -236,37 +241,49 @@ func _update_wall_press(direction: Vector3) -> void:
 		return
 
 	var cast_direction := direction.normalized()
+	var probes: Array[Vector3] = [cast_direction]
 	if is_wall_pressed:
 		if direction.dot(-wall_normal) < WALL_PRESS_HOLD_DOT:
 			clear_wall_press()
 			return
-		cast_direction = -wall_normal
+		# Straight into the held face first, so sliding along cover keeps the
+		# same wall. Standing off an outside corner that probe leaves the block
+		# entirely, though, and dropping the press there makes it re-enter on the
+		# very next frame from the input direction: an alternating press that
+		# whips the contextual camera. The input direction is the fallback.
+		probes = [-wall_normal, cast_direction]
 
 	var origin := global_position + Vector3.UP * minf(_stance_height() * 0.45, 0.75)
-	var query := PhysicsRayQueryParameters3D.create(
-		origin, origin + cast_direction * WALL_PRESS_RANGE, Room.WORLD_LAYER
-	)
-	query.exclude = [get_rid()]
-	query.collide_with_areas = false
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	var hit := {}
+	for probe in probes:
+		var query := PhysicsRayQueryParameters3D.create(
+			origin, origin + probe * WALL_PRESS_RANGE, Room.WORLD_LAYER
+		)
+		query.exclude = [get_rid()]
+		query.collide_with_areas = false
+		var result := get_world_3d().direct_space_state.intersect_ray(query)
+		if result.is_empty():
+			continue
+		var normal: Vector3 = result["normal"]
+		normal.y = 0.0
+		# Floors and ceilings are not cover.
+		if normal.length_squared() < 0.9:
+			continue
+		if not is_wall_pressed and direction.dot(-normal.normalized()) < WALL_PRESS_ENTER_DOT:
+			continue
+		if result["collider"] as StaticBody3D == null:
+			continue
+		hit = result
+		break
+
 	if hit.is_empty():
 		clear_wall_press()
 		return
 
 	var hit_normal: Vector3 = hit["normal"]
 	hit_normal.y = 0.0
-	if hit_normal.length_squared() < 0.9:
-		clear_wall_press()
-		return
 	hit_normal = hit_normal.normalized()
-	if not is_wall_pressed and direction.dot(-hit_normal) < WALL_PRESS_ENTER_DOT:
-		clear_wall_press()
-		return
-
 	var body := hit["collider"] as StaticBody3D
-	if body == null:
-		clear_wall_press()
-		return
 	is_wall_pressed = true
 	wall_normal = hit_normal
 	wall_corner_position = _nearest_wall_corner(body, hit["position"] as Vector3)
@@ -298,9 +315,20 @@ func _nearest_wall_corner(body: StaticBody3D, hit_position: Vector3) -> Vector3:
 
 	var first_global := collider.to_global(first)
 	var second_global := collider.to_global(second)
-	if global_position.distance_squared_to(first_global) <= global_position.distance_squared_to(second_global):
-		return first_global
-	return second_global
+	var first_dist := global_position.distance_to(first_global)
+	var second_dist := global_position.distance_to(second_global)
+	var nearest := first_global if first_dist <= second_dist else second_global
+
+	# Already committed to one of these two ends: hold it until the other is
+	# clearly closer, so crossing the midpoint cannot oscillate the camera.
+	if is_wall_pressed:
+		var held_first := wall_corner_position.is_equal_approx(first_global)
+		var held_second := wall_corner_position.is_equal_approx(second_global)
+		if held_first and second_dist > first_dist - WALL_CORNER_SWITCH_MARGIN:
+			return first_global
+		if held_second and first_dist > second_dist - WALL_CORNER_SWITCH_MARGIN:
+			return second_global
+	return nearest
 
 
 ## Input is interpreted against the camera's yaw so "forward" always means

@@ -10,7 +10,14 @@ extends Node3D
 @export var player_scene: PackedScene
 @export var guard_scene: PackedScene
 
-## Interior floor dimensions in metres (X by Z).
+## Which area of the facility to build. 0 is the authored training chamber and
+## anything higher is generated; see `LevelLibrary`.
+@export var area_index: int = 0
+## Set this to build a specific level instead of looking one up by index, which
+## is what the tests use to build a layout and then assert against it.
+@export var level: LevelDefinition
+
+## Interior floor dimensions in metres (X by Z). Populated from the level.
 @export var room_size: Vector2 = Vector2(30.0, 24.0)
 ## Three player-heights tall keeps the chamber feeling enclosed at this scale.
 @export var wall_height: float = 5.5
@@ -69,7 +76,7 @@ extends Node3D
 @export var camera_height: float = 34.0
 @export var camera_back: float = 7.0
 @export var camera_fov: float = 52.0
-## The HUD owns the right-hand rail, so bias the look target east to keep the
+## The HUD owns the right-hand rail, so shift the whole camera east to keep the
 ## complete arena centred in the remaining playfield.
 @export var camera_look_offset_x: float = 4.0
 ## Time taken to ease between the overhead and contextual cover views.
@@ -77,14 +84,32 @@ extends Node3D
 ## Prevents a single missed wall probe from reversing the camera transition.
 @export var camera_contact_grace: float = 0.08
 @export var peek_camera_fov: float = 58.0
+## How fast the contextual camera chases its aim point, in units per second of
+## exponential follow. High enough to track the operative, low enough that
+## changing which end of the cover is being watched reads as a pan.
+@export var camera_target_follow_rate: float = 5.0
 
-## Grid palette. The original alternated cyan, gold and green between missions;
-## this is a single uniform change.
-@export var grid_color: Color = Color(0.15, 0.85, 1.0)
-## Cover remains almost black between bright one-metre grid lines, like the
-## large solid volumes in the reference missions.
-@export var partition_color: Color = Color(0.2, 0.95, 1.0)
-@export var partition_base_color: Color = Color(0.008, 0.025, 0.035)
+## Thermal palette. The chamber is cold and almost black; the only bright things
+## in the frame are the ones giving off heat. Both are populated from the level,
+## so one area of the facility reads as a different place from the last.
+@export var cold_color: Color = Color(0.020, 0.035, 0.060)
+@export var sensor_color: Color = Color(0.30, 0.52, 0.78)
+## Heat of the set dressing that is still under power. Well below a body, so
+## machinery never competes with a guard for attention.
+@export var prop_heat: float = 0.34
+
+const PROP_DIR := "res://assets/models/quaternius_megakit/"
+## Slow enough to read as idle machinery rather than as a running rotor.
+const FAN_SPIN_SPEED := 1.1
+## Clearance kept between the contextual camera and any wall it would enter.
+## Comfortably above the camera's 0.08 near plane.
+const CAMERA_WALL_MARGIN := 0.35
+## Fraction of the head-to-camera line the clamp may give back per second.
+const CAMERA_CLAMP_RELEASE_RATE := 1.6
+## The extraction point is the one cold bright thing in the chamber: open air on
+## the far side of it. Reading as cold is what keeps it from being mistaken for
+## a body or a powered machine on a sensor image made of heat.
+const GOAL_COLD := Color(0.62, 0.88, 1.0)
 
 # Collision layers are bitmasks, so layer N is 1 << (N - 1).
 const WORLD_LAYER := 1  # layer 1
@@ -94,23 +119,32 @@ const GOAL_LAYER := 8  # layer 4
 signal goal_reached
 
 var player: Player
+## The primary patrol, and the one the tuning and the tests address.
 var guard: Guard
+## Every patrol in the area, in the order the level lists them.
+var guards: Array[Guard] = []
 var camera: Camera3D
 var peek_camera: Camera3D
 var _peek_blend := 0.0
 var _peek_contact_grace_left := 0.0
 var _peek_target_transform := Transform3D.IDENTITY
+var _peek_clamp_fraction := 1.0
+
+var _fan: Node3D
 
 var _grid_material: ShaderMaterial
 var _wall_material: ShaderMaterial
 var _partition_material: ShaderMaterial
+var _prop_material: ShaderMaterial
 
 
 func _ready() -> void:
 	add_to_group("room")
+	_apply_level()
 	_grid_material = _make_grid_material()
 	_wall_material = _make_wall_material()
 	_partition_material = _make_partition_material()
+	_prop_material = _make_prop_material()
 	_build_environment()
 	_build_floor()
 	_build_walls()
@@ -123,6 +157,8 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_update_camera_mode(delta)
+	if is_instance_valid(_fan):
+		_fan.rotate_y(FAN_SPIN_SPEED * delta)
 
 
 ## Puts the player and guard back where they started without rebuilding geometry.
@@ -136,55 +172,113 @@ func reset() -> void:
 		_peek_contact_grace_left = 0.0
 		peek_camera.global_transform = camera.global_transform
 		camera.current = true
-	if is_instance_valid(guard):
-		guard.global_position = guard_spawn + Vector3.UP * 0.1
-		guard.reset()
+	for i in guards.size():
+		var sentry: Guard = guards[i]
+		if not is_instance_valid(sentry):
+			continue
+		sentry.global_position = level.guard_spawn(i) + Vector3.UP * 0.1
+		sentry.reset()
+
+
+# --- level ----------------------------------------------------------------
+
+
+## Copies the chosen level's data into the fields the builders read. Keeping the
+## builders reading plain fields rather than reaching into the resource means a
+## level can still be overridden piecemeal in the inspector for tuning.
+func _apply_level() -> void:
+	if level == null:
+		level = LevelLibrary.area(area_index)
+	var report: Dictionary = LevelGenerator.validate(level)
+	if not report.ok:
+		# Loud, but not fatal: a broken layout should be obvious while still
+		# building, so it can be looked at rather than only read about in a log.
+		push_error("Level '%s' failed validation: %s" % [level.display_name, report.reason])
+
+	room_size = level.room_size
+	wall_height = level.wall_height
+	wall_thickness = level.wall_thickness
+	player_spawn = level.player_spawn
+	goal_position = level.goal_position
+	goal_size = level.goal_size
+	camera_height = level.camera_height
+	camera_back = level.camera_back
+	camera_fov = level.camera_fov
+	camera_look_offset_x = level.camera_look_offset_x
+	cold_color = level.cold_color
+	sensor_color = level.sensor_color
+
+	partition_positions = level.cover_positions.duplicate()
+	partition_sizes = level.cover_sizes.duplicate()
+
+	# Guard 0's route is mirrored onto the legacy single-guard fields so the
+	# existing tuning and tests keep addressing the primary patrol directly.
+	if level.guard_count() > 0:
+		guard_spawn = level.guard_spawn(0)
+		guard_waypoints.clear()
+		for point in level.guard_routes[0]:
+			guard_waypoints.append(point)
 
 
 # --- construction ---------------------------------------------------------
 
 
+## The floor is the coldest thing in the chamber and carries the calibration
+## lattice, which is the only distance cue left once the grid look is gone.
 func _make_grid_material() -> ShaderMaterial:
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/vr_grid.gdshader")
-	mat.set_shader_parameter("base_color", Color(0.015, 0.03, 0.05))
-	mat.set_shader_parameter("line_color", grid_color)
-	mat.set_shader_parameter("grid_size", 1.0)
-	mat.set_shader_parameter("line_width", 0.02)
-	mat.set_shader_parameter("line_energy", 2.2)
-	mat.set_shader_parameter("major_every", 5.0)
-	mat.set_shader_parameter("major_boost", 2.0)
+	var mat := _make_thermal_material()
+	mat.set_shader_parameter("top_gain", 0.045)
+	mat.set_shader_parameter("rim_gain", 0.0)
+	mat.set_shader_parameter("grid_size", 2.0)
+	mat.set_shader_parameter("grid_gain", 0.075)
+	mat.set_shader_parameter("sweep_gain", 0.10)
 	return mat
 
 
-## Walls use a tighter, hotter grid than the floor. Besides separating the
-## boundary visually, the extra horizontal divisions make their scale readable
-## from the fixed overhead camera.
+## Shared base for every cold surface, so an area's palette is set in one place.
+func _make_thermal_material() -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/thermal_surface.gdshader")
+	mat.set_shader_parameter("cold_color", cold_color)
+	mat.set_shader_parameter("sensor_color", sensor_color)
+	mat.set_shader_parameter("sweep_span", maxf(room_size.x, room_size.y) * 1.6)
+	return mat
+
+
+## The shell reads almost entirely through its rim, which is what draws the
+## boundary of the play space without lighting the inside of it.
 func _make_wall_material() -> ShaderMaterial:
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/vr_grid.gdshader")
-	mat.set_shader_parameter("base_color", Color(0.02, 0.055, 0.075))
-	mat.set_shader_parameter("line_color", grid_color.lightened(0.12))
-	mat.set_shader_parameter("grid_size", 0.75)
-	mat.set_shader_parameter("line_width", 0.028)
-	mat.set_shader_parameter("line_energy", 2.0)
-	mat.set_shader_parameter("major_every", 4.0)
-	mat.set_shader_parameter("major_boost", 1.8)
+	var mat := _make_thermal_material()
+	mat.set_shader_parameter("top_gain", 0.05)
+	mat.set_shader_parameter("rim_gain", 0.14)
+	mat.set_shader_parameter("grid_size", 2.0)
+	mat.set_shader_parameter("grid_gain", 0.05)
+	mat.set_shader_parameter("sweep_gain", 0.06)
 	return mat
 
 
-## Cover has to be legible at a glance. A one-metre grid makes each block feel
-## like a deliberate level-design module instead of a thin generic wall.
+## Cover has to be legible at a glance, and under a near-overhead camera a block
+## is mostly its own lid. So cover leans on the top term far harder than the
+## shell does: a bright top face and a hot rim is a readable solid.
 func _make_partition_material() -> ShaderMaterial:
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/vr_grid.gdshader")
-	mat.set_shader_parameter("base_color", partition_base_color)
-	mat.set_shader_parameter("line_color", partition_color)
+	var mat := _make_thermal_material()
+	mat.set_shader_parameter("top_gain", 0.16)
+	mat.set_shader_parameter("rim_gain", 0.22)
 	mat.set_shader_parameter("grid_size", 1.0)
-	mat.set_shader_parameter("line_width", 0.032)
-	mat.set_shader_parameter("line_energy", 3.0)
-	mat.set_shader_parameter("major_every", 2.0)
-	mat.set_shader_parameter("major_boost", 2.2)
+	mat.set_shader_parameter("grid_gain", 0.07)
+	mat.set_shader_parameter("sweep_gain", 0.13)
+	return mat
+
+
+## Machinery still under power runs warm, which is both why the props are
+## visible at all in a cold chamber and why they never look like cover: heat
+## reads as equipment, and cover reads as a cold mass.
+func _make_prop_material() -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/thermal_heat.gdshader")
+	mat.set_shader_parameter("heat", prop_heat)
+	mat.set_shader_parameter("edge_cooling", 0.34)
+	mat.set_shader_parameter("radiance", 1.0)
 	return mat
 
 
@@ -221,18 +315,27 @@ func _make_box(
 func _build_environment() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.01, 0.015, 0.025)
+	env.background_color = Color(0.004, 0.006, 0.012)
+	# Every surface shader is unshaded, so ambient light does nothing but lift
+	# the black point. It is kept very low: the sensor image has to bottom out at
+	# near-black or a warm body stops being the brightest thing on screen.
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.1, 0.15, 0.2)
-	env.ambient_light_energy = 0.6
-	# Bloom is what sells the simulated-space look.
+	env.ambient_light_color = Color(0.04, 0.06, 0.09)
+	env.ambient_light_energy = 0.25
+
+	# Bloom does the work a real sensor's blooming does: heat spills past the
+	# edge of the thing radiating it. The threshold sits just under the coldest
+	# body temperature, so cold geometry never blooms and bodies always do.
 	env.glow_enabled = true
-	env.glow_intensity = 0.9
-	env.glow_bloom = 0.15
-	env.glow_hdr_threshold = 0.9
+	env.glow_intensity = 1.15
+	env.glow_bloom = 0.25
+	env.glow_strength = 1.1
+	env.glow_hdr_threshold = 0.72
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.02, 0.05, 0.08)
-	env.fog_density = 0.012
+	env.fog_light_color = Color(0.01, 0.02, 0.035)
+	env.fog_density = 0.016
 
 	var world_env := WorldEnvironment.new()
 	world_env.name = "WorldEnvironment"
@@ -278,65 +381,93 @@ func _build_partitions() -> void:
 ## A sparse set of readable industrial props gives the repeated cover blocks
 ## identities without turning the VR chamber into a conventional space level.
 ## They are display-only and sit above collision, so stealth routes stay exact.
+##
+## Every prop is authored at real-world scale and stripped of its own textures,
+## then re-lit with the same world-space grid shader as the walls. That is what
+## keeps detailed geometry reading as simulated hardware rather than as art
+## imported from a different game.
 func _build_set_dressing() -> void:
 	var dressing := Node3D.new()
 	dressing.name = "SetDressing"
 	add_child(dressing)
-	_add_space_prop(
-		dressing,
-		"OperationsTerminal",
-		"res://assets/models/kenney_space_kit/desk_computer.glb",
-		Vector3(-8.0, 3.64, 5.5),
-		Vector3(2.0, 0.0, 1.5),
-		3.2,
-		0.0
-	)
-	_add_space_prop(
-		dressing,
-		"PowerGenerator",
-		"res://assets/models/kenney_space_kit/machine_generator.glb",
-		Vector3(-2.5, 3.64, -1.0),
-		Vector3(1.95, 0.0, 1.4375),
-		3.4,
-		PI * 0.5
-	)
-	_add_space_prop(
-		dressing,
-		"SupplyRail",
-		"res://assets/models/kenney_space_kit/barrels_rail.glb",
-		Vector3(8.0, 3.64, -1.0),
-		Vector3(2.0, 0.0, 1.5),
-		3.4,
-		-PI * 0.5
-	)
+
+	var top := 3.6  # Partition height: props stand on the cover blocks.
+	_add_prop(dressing, "OperationsTerminal", "Prop_Computer", Vector3(-8.0, top, 5.5), 0.0)
+	_add_prop(dressing, "AccessTerminal", "Prop_Computer", Vector3(2.0, top, 5.5), PI)
+	# Kept as a member so the blades can turn. A single moving element stops the
+	# chamber reading as a still image on the fixed camera.
+	_fan = _add_prop(dressing, "PowerGenerator", "Prop_Fan_Small", Vector3(-2.5, top, -1.0), 0.0)
+	_add_prop(dressing, "SupplyRail", "Prop_Rail_3", Vector3(8.0, top, 0.4), 0.0)
+	_add_prop(dressing, "SupplyBarrelA", "Prop_Barrel_Large", Vector3(9.1, top, -1.6), 0.6)
+	_add_prop(dressing, "SupplyBarrelB", "Prop_Barrel_Large", Vector3(9.7, top, -1.0), -1.1)
+	_add_prop(dressing, "FloorVent", "Prop_Vent_Big", Vector3(-12.0, 0.07, 9.0), 0.0)
+	# Marks the objective wall from across the room without adding HUD furniture.
+	# Mounted at the height its own origin encodes, and inset far enough that no
+	# part of the panel reaches the wall face behind it.
+	_add_prop(dressing, "GoalAccessPoint", "Prop_AccessPoint", Vector3(9.0, 0.0, -11.28), 0.0, false)
+
+	# Full-height pipes give the chamber a floor-to-ceiling axis that the cover
+	# blocks alone never establish. They stand off the north wall rather than
+	# against it: pressed right up to the boundary they stop being drawn at all,
+	# and the corners the first version used are barely inside the fixed frame.
+	# This keeps them clear of both the wall and the partition row at z = -8.8.
+	var pipe_z := -room_size.y * 0.5 + 2.5
+	for i in [-4.5, 6.5]:
+		_add_prop(dressing, "WallPipes%d" % int(i), "Column_Pipes", Vector3(i, 0.0, pipe_z), 0.0)
 
 
-func _add_space_prop(
+## `rest_on_surface` snaps the model so its lowest vertex sits exactly on the
+## anchor's Y. The kit's origins are authored per-model and several sit a few
+## centimetres below the geometry, which is enough to sink a prop into whatever
+## it stands on. Wall-mounted pieces pass false and keep their authored height.
+func _add_prop(
 	parent: Node3D,
 	prop_name: String,
-	resource_path: String,
-	position: Vector3,
-	model_origin: Vector3,
-	scale_factor: float,
-	yaw: float
-) -> void:
+	model_name: String,
+	origin: Vector3,
+	yaw: float,
+	rest_on_surface: bool = true
+) -> Node3D:
+	var resource_path := "%s%s.glb" % [PROP_DIR, model_name]
 	var scene := load(resource_path) as PackedScene
 	if scene == null:
 		push_warning("Could not load set-dressing asset: %s" % resource_path)
-		return
+		return null
 	var anchor := Node3D.new()
 	anchor.name = prop_name
-	anchor.position = position
+	anchor.position = origin
 	anchor.rotation.y = yaw
-	anchor.scale = Vector3.ONE * scale_factor
 	parent.add_child(anchor)
 	var model := scene.instantiate() as Node3D
 	if model == null:
-		return
-	# Kenney's kit shares one atlas-space origin. Rebase each selected model so
-	# rotations happen around its footprint and its lowest point rests on cover.
-	model.position = -model_origin
+		return null
 	anchor.add_child(model)
+	_apply_prop_material(model)
+	if rest_on_surface:
+		model.position.y -= _model_lowest_point(model)
+	return anchor
+
+
+## Lowest Y of a model's geometry, in the anchor's own space.
+func _model_lowest_point(model: Node3D) -> float:
+	var lowest := INF
+	for node in model.find_children("*", "MeshInstance3D", true, false):
+		var mesh_instance: MeshInstance3D = node
+		var aabb: AABB = model.global_transform.affine_inverse() * (
+			mesh_instance.global_transform * mesh_instance.get_aabb()
+		)
+		lowest = minf(lowest, aabb.position.y)
+	return 0.0 if is_inf(lowest) else lowest
+
+
+## The stripped GLBs carry no materials at all, so an override on every mesh is
+## the whole of a prop's appearance.
+func _apply_prop_material(node: Node) -> void:
+	var mesh_instance := node as MeshInstance3D
+	if mesh_instance != null:
+		mesh_instance.material_override = _prop_material
+	for child in node.get_children():
+		_apply_prop_material(child)
 
 
 ## Hot top edges make the obstacle silhouette readable from the fixed camera.
@@ -346,7 +477,7 @@ func _add_block_outline(body: StaticBody3D, size: Vector3) -> void:
 	var outline := Node3D.new()
 	outline.name = "Outline"
 	body.add_child(outline)
-	var edge_mat := _make_emissive_material(partition_color.lightened(0.15), 4.0)
+	var edge_mat := _make_emissive_material(sensor_color.lightened(0.45), 1.9)
 	var edge_width := 0.085
 	var top_y := size.y * 0.5 + edge_width * 0.5
 	_add_visual_box(outline, "NorthEdge", Vector3(size.x, edge_width, edge_width), Vector3(0, top_y, -size.z * 0.5), edge_mat)
@@ -398,7 +529,7 @@ func _build_goal() -> void:
 	var box_mesh := BoxMesh.new()
 	box_mesh.size = goal_size
 	mesh_instance.mesh = box_mesh
-	var mat := _make_emissive_material(Color(0.2, 1.0, 0.55), 2.5)
+	var mat := _make_emissive_material(GOAL_COLD, 2.2)
 	mesh_instance.material_override = mat
 	area.add_child(mesh_instance)
 
@@ -415,16 +546,16 @@ func _build_goal() -> void:
 	var beam_mat := StandardMaterial3D.new()
 	beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	beam_mat.albedo_color = Color(0.2, 1.0, 0.55, 0.52)
+	beam_mat.albedo_color = Color(GOAL_COLD.r, GOAL_COLD.g, GOAL_COLD.b, 0.42)
 	beam_mat.emission_enabled = true
-	beam_mat.emission = Color(0.2, 1.0, 0.55)
-	beam_mat.emission_energy_multiplier = 2.0
+	beam_mat.emission = GOAL_COLD
+	beam_mat.emission_energy_multiplier = 1.7
 	beacon.material_override = beam_mat
 	area.add_child(beacon)
 
 	# A goal gate gives the player a spatial destination, not just a floor decal.
 	# It remains non-solid so approaching from any route completes the mission.
-	var frame_mat := _make_emissive_material(Color(0.25, 1.0, 0.58), 4.5)
+	var frame_mat := _make_emissive_material(GOAL_COLD.lightened(0.2), 3.2)
 	var frame_height := 3.0
 	var frame_width := goal_size.x + 0.5
 	_add_visual_box(area, "GoalFrameLeft", Vector3(0.14, frame_height, 0.14), Vector3(-frame_width * 0.5, frame_height * 0.5, 0), frame_mat)
@@ -438,7 +569,14 @@ func _build_goal() -> void:
 func _build_camera() -> void:
 	camera = Camera3D.new()
 	camera.name = "RoomCamera"
-	camera.position = Vector3(0.0, camera_height, camera_back)
+	# The bias toward the HUD is applied to the camera and its target together.
+	# Aiming sideways instead would leave the view direction with an X component,
+	# and at this pitch that is nearly parallel to the world up vector look_at
+	# uses to resolve roll: the result is a basis rolled by atan2(offset, back),
+	# which tips the whole chamber on screen and rotates the movement controls
+	# with it. Keeping the view in the ZY plane makes world +X exactly screen
+	# right and world -Z exactly screen up.
+	camera.position = Vector3(camera_look_offset_x, camera_height, camera_back)
 	camera.current = true
 	camera.fov = camera_fov
 	add_child(camera)
@@ -479,9 +617,18 @@ func _update_camera_mode(delta: float) -> void:
 			+ player.wall_normal * 0.3
 			+ Vector3.UP * 0.9
 		)
-		_peek_target_transform = Transform3D(Basis.IDENTITY, desired_position).looking_at(
+		var desired := Transform3D(Basis.IDENTITY, desired_position).looking_at(
 			look_target, Vector3.UP
 		)
+		# Switching to the wall's other end moves the aim point the length of the
+		# cover in one frame. Chasing the target instead of assuming it turns that
+		# into a deliberate pan; on the first frame of a press there is nothing to
+		# pan from, so it is taken as-is.
+		if _peek_blend <= 0.0:
+			_peek_target_transform = desired
+		else:
+			var follow := 1.0 - exp(-camera_target_follow_rate * delta)
+			_peek_target_transform = _peek_target_transform.interpolate_with(desired, follow)
 
 	else:
 		_peek_contact_grace_left = maxf(_peek_contact_grace_left - delta, 0.0)
@@ -492,6 +639,7 @@ func _update_camera_mode(delta: float) -> void:
 	_peek_blend = move_toward(_peek_blend, target_blend, delta * blend_speed)
 
 	if _peek_blend <= 0.0 and not wants_peek:
+		_peek_clamp_fraction = 1.0
 		peek_camera.global_transform = camera.global_transform
 		peek_camera.fov = camera.fov
 		camera.current = true
@@ -501,11 +649,58 @@ func _update_camera_mode(delta: float) -> void:
 	# contextual camera becomes current while still exactly overlapping the
 	# overhead camera, so changing cameras never causes a visible cut.
 	var eased_blend := _peek_blend * _peek_blend * (3.0 - 2.0 * _peek_blend)
+	# The contextual position is derived from the operative and the cover, not
+	# from the geometry in between, and panning between a wall's two ends sweeps
+	# the aim point straight through whatever stands between them. Every surface
+	# here is a single-sided box, so a camera inside one sees through it and the
+	# level appears to vanish.
+	#
+	# The clamp is applied to a copy, never written back into the stored target.
+	# Feeding a clamped position into the next frame's smoothing makes the clamp
+	# its own input: it releases as soon as it takes effect, and the camera then
+	# oscillates between clamped and free at frame rate.
+	var safe_target := _peek_target_transform
+	safe_target.origin = _unobstructed_camera_point(safe_target.origin, delta)
 	peek_camera.global_transform = camera.global_transform.interpolate_with(
-		_peek_target_transform, eased_blend
+		safe_target, eased_blend
 	)
 	peek_camera.fov = lerpf(camera.fov, peek_camera_fov, eased_blend)
 	peek_camera.current = true
+
+
+## Walks the line from the operative's head out to the requested camera point and
+## stops at the first wall, keeping the view on the playable side of it.
+##
+## The result is expressed as a fraction of that line and then rate-limited on
+## the way out. Taken raw the clamp is a switch, and a camera grazing the edge of
+## a block flips between pulled-in and free from one frame to the next. Pulling
+## in stays instant, because a late clamp means a frame spent looking through a
+## wall; letting go is eased, because nothing is wrong with a close camera.
+func _unobstructed_camera_point(target: Vector3, delta: float) -> Vector3:
+	var head := player.global_position + Vector3.UP * 1.35
+	var span := target - head
+	var distance := span.length()
+	if distance < 0.001:
+		_peek_clamp_fraction = 1.0
+		return target
+
+	var space := get_world_3d().direct_space_state
+	var query := PhysicsRayQueryParameters3D.create(head, target, WORLD_LAYER)
+	query.collide_with_areas = false
+	var hit := space.intersect_ray(query)
+
+	var wanted := 1.0
+	if not hit.is_empty():
+		var blocked := head.distance_to(hit["position"] as Vector3)
+		wanted = clampf((blocked - CAMERA_WALL_MARGIN) / distance, 0.0, 1.0)
+
+	if wanted < _peek_clamp_fraction:
+		_peek_clamp_fraction = wanted
+	else:
+		_peek_clamp_fraction = move_toward(
+			_peek_clamp_fraction, wanted, CAMERA_CLAMP_RELEASE_RATE * delta
+		)
+	return head + span * _peek_clamp_fraction
 
 
 func _spawn_actors() -> void:
@@ -514,12 +709,27 @@ func _spawn_actors() -> void:
 		player.position = player_spawn + Vector3.UP * 0.1
 		add_child(player)
 
-	if guard_scene != null:
-		guard = guard_scene.instantiate() as Guard
-		guard.position = guard_spawn + Vector3.UP * 0.1
+	if guard_scene == null:
+		return
+	# Larger areas carry more than one patrol, so the whole roster comes from the
+	# level. `guard` stays the primary one, which is what the tuning addresses.
+	guards.clear()
+	for i in level.guard_count():
+		var route: PackedVector3Array = level.guard_routes[i]
+		if route.size() < 2:
+			continue
+		var sentry := guard_scene.instantiate() as Guard
+		sentry.name = "Guard%d" % i
+		sentry.position = route[0] + Vector3.UP * 0.1
 		# Assigned before add_child so _ready() sees a populated route.
-		guard.waypoints = guard_waypoints.duplicate()
-		add_child(guard)
+		var waypoints: Array[Vector3] = []
+		for point in route:
+			waypoints.append(point)
+		sentry.waypoints = waypoints
+		add_child(sentry)
+		guards.append(sentry)
+	if not guards.is_empty():
+		guard = guards[0]
 
 
 func _on_goal_body_entered(body: Node3D) -> void:

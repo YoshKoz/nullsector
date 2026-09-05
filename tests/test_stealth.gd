@@ -59,12 +59,13 @@ func _run() -> void:
 	await _test_noise_triggers_investigation()
 	await _test_wall_knock_distracts_guard()
 	await _test_wall_press_switches_to_corner_camera()
-	await _test_prone_is_silent()
+	_test_prone_is_silent()
 	_test_player_stances_match_plan()
 	_test_room_proportions_and_goal_readability()
 	await _test_movement_noise_thresholds()
 	await _test_alert_decays_through_states()
 	await _test_goal_completes_mission()
+	_test_level_framework()
 
 	print("")
 	if _failures == 0:
@@ -75,6 +76,78 @@ func _run() -> void:
 
 
 # --- tests ----------------------------------------------------------------
+
+
+## The generator is only worth having if a level nobody has ever looked at can
+## be trusted to be playable, so these check the guarantees rather than the
+## output: every area validates, the same seed always yields the same area, and
+## the validator actually rejects layouts that break those guarantees.
+func _test_level_framework() -> void:
+	_scenario("generated areas are playable, repeatable and checked")
+
+	var invalid := ""
+	for i in LevelLibrary.area_count():
+		var area: LevelDefinition = LevelLibrary.area(i)
+		var report: Dictionary = LevelGenerator.validate(area)
+		if not report.ok:
+			invalid = "%s: %s" % [area.display_name, report.reason]
+	_check(LevelLibrary.area_count() >= 4, "the facility has several areas (%d)" % LevelLibrary.area_count())
+	_check(invalid == "", "every library area passes validation (%s)" % invalid)
+	_check(LevelLibrary.area(0).archetype == "authored", "area 0 is the hand-tuned chamber, not a generated one")
+
+	# Same seed, same level: areas have to be identical across machines and runs
+	# or nothing about a layout can be tuned, tested or reported.
+	var first: LevelDefinition = LevelGenerator.generate(4242, LevelGenerator.Archetype.CORRIDOR_GRID)
+	var again: LevelDefinition = LevelGenerator.generate(4242, LevelGenerator.Archetype.CORRIDOR_GRID)
+	_check(first.cover_positions == again.cover_positions, "the same seed lays out the same cover")
+	_check(first.guard_routes == again.guard_routes, "the same seed lays out the same patrols")
+	var other: LevelDefinition = LevelGenerator.generate(4243, LevelGenerator.Archetype.CORRIDOR_GRID)
+	_check(first.cover_positions != other.cover_positions, "a different seed lays out different cover")
+
+	var failures := 0
+	var reason := ""
+	var attempts := 0
+	for archetype in [
+		LevelGenerator.Archetype.OFFSET_ROWS,
+		LevelGenerator.Archetype.CORRIDOR_GRID,
+		LevelGenerator.Archetype.CHAMBERS,
+	]:
+		for s in 20:
+			var generated: LevelDefinition = LevelGenerator.generate(1000 + s * 37, archetype)
+			var report: Dictionary = LevelGenerator.validate(generated)
+			attempts += 1
+			if not report.ok:
+				failures += 1
+				reason = str(report.reason)
+	_check(failures == 0, "%d seeds across every archetype all generate playable areas (%s)" % [attempts, reason])
+
+	# A validator that never rejects anything proves nothing about the levels it
+	# passed, so each guarantee is checked against a level that breaks it.
+	var sealed_in: LevelDefinition = LevelLibrary.training_chamber()
+	sealed_in.cover_positions.append(sealed_in.goal_position)
+	sealed_in.cover_sizes.append(Vector3(4.0, 3.6, 4.0))
+	_check(not LevelGenerator.validate(sealed_in).ok, "a goal buried in cover is rejected")
+
+	var walled_off: LevelDefinition = LevelLibrary.training_chamber()
+	walled_off.cover_positions.append(Vector3(0.0, 0.0, 0.0))
+	walled_off.cover_sizes.append(Vector3(walled_off.room_size.x, 3.6, walled_off.room_size.y))
+	_check(not LevelGenerator.validate(walled_off).ok, "an area with no route from spawn to goal is rejected")
+
+	var bare: LevelDefinition = LevelLibrary.training_chamber()
+	bare.cover_positions.clear()
+	bare.cover_sizes.clear()
+	_check(not LevelGenerator.validate(bare).ok, "an empty floor with no cover is rejected")
+
+	var trivial: LevelDefinition = LevelLibrary.training_chamber()
+	trivial.goal_position = trivial.player_spawn + Vector3(1.0, 0.0, 0.0)
+	_check(not LevelGenerator.validate(trivial).ok, "a goal next to the spawn is rejected")
+
+	# Bigger areas carry more patrols, which is the point of having areas at all.
+	var populated := 0
+	for i in LevelLibrary.area_count():
+		if LevelLibrary.area(i).guard_count() > 1:
+			populated += 1
+	_check(populated > 0, "larger areas field more than one patrol (%d of %d)" % [populated, LevelLibrary.area_count()])
 
 
 func _test_cone_detection() -> void:
@@ -238,9 +311,18 @@ func _test_wall_press_switches_to_corner_camera() -> void:
 		"camera occupies an intermediate position midway through the transition"
 	)
 	_room._update_camera_mode(_room.camera_transition_duration * 0.5)
+	# The settled position is the aim point after the wall clamp, which is not
+	# the stored target whenever geometry stands in the way, so this asserts the
+	# move finished rather than comparing against the raw target.
+	var settled := _room.peek_camera.global_position
 	_check(
-		_room.peek_camera.global_position.is_equal_approx(_room._peek_target_transform.origin),
+		not settled.is_equal_approx(overhead_position),
 		"camera completes the smooth move to the corner view"
+	)
+	_room._update_camera_mode(1.0 / 60.0)
+	_check(
+		_room.peek_camera.global_position.distance_to(settled) < 0.02,
+		"a settled corner camera holds still instead of oscillating"
 	)
 	_check(
 		_player._camera_relative(Vector2(0.0, -1.0)).is_equal_approx(
@@ -260,6 +342,161 @@ func _test_wall_press_switches_to_corner_camera() -> void:
 	_check(_room.peek_camera.current, "corner camera remains active while blending out")
 	_room._update_camera_mode(_room.camera_transition_duration * 0.5)
 	_check(_room.camera.current, "releasing the wall restores the overhead camera")
+	_test_corner_camera_stays_in_the_room()
+
+
+## Three defects that all showed up as the level misbehaving rather than as an
+## error: the camera flipping between a wall's two ends, cutting instead of
+## panning when it does, and settling inside solid geometry.
+func _test_corner_camera_stays_in_the_room() -> void:
+	_scenario("the corner camera holds one end of the cover and stays outside walls")
+	_reset()
+	# Partition4 spans x=-6..1 with its south face at z=1.0. Its midpoint is the
+	# worst case: both ends are equidistant there.
+	var press := Vector3(0.0, 0.0, -1.0)
+	_player.global_position = Vector3(-2.6, 0.1, 1.45)
+	_player.clear_wall_press()
+	_player._update_wall_press(press)
+	var corner_before: Vector3 = _player.wall_corner_position
+	_check(_player.is_wall_pressed, "pressing the middle of a long wall anchors normally")
+
+	# Jitter back and forth across the midpoint, which is what the operative does
+	# while lining up a peek.
+	var switches := 0
+	for i in 40:
+		_player.global_position.x = -2.5 + (0.06 if i % 2 == 0 else -0.06)
+		_player._update_wall_press(press)
+		if not _player.wall_corner_position.is_equal_approx(corner_before):
+			switches += 1
+			corner_before = _player.wall_corner_position
+	_check(switches == 0, "edging across the wall's midpoint never flips the watched end (%d)" % switches)
+
+	# Walking a clear two metres past the midpoint should still commit, once.
+	_player.global_position = Vector3(-2.6, 0.1, 1.45)
+	_player.clear_wall_press()
+	_player._update_wall_press(press)
+	var start_corner: Vector3 = _player.wall_corner_position
+	var worst_yaw_step := 0.0
+	var previous_yaw := INF
+	var inside_solid := ""
+	for i in 200:
+		_player.global_position.x += 0.02
+		_player._update_wall_press(press)
+		_room._update_camera_mode(1.0 / 60.0)
+		var forward: Vector3 = -_room.peek_camera.global_transform.basis.z
+		var yaw := atan2(-forward.x, -forward.z)
+		if previous_yaw != INF:
+			worst_yaw_step = maxf(worst_yaw_step, absf(angle_difference(previous_yaw, yaw)))
+		previous_yaw = yaw
+		# Only the settled view matters. The camera crosses a block's top corner
+		# on its way down from overhead, which is a fast transit, not a resting
+		# place, and clamping it there would drag the overhead camera too.
+		if _room._peek_blend >= 1.0:
+			var solid := _solid_containing(_room.peek_camera.global_position)
+			if solid != "":
+				inside_solid = solid
+	_check(
+		not _player.wall_corner_position.is_equal_approx(start_corner),
+		"walking well past the midpoint does commit to the far end"
+	)
+	_check(
+		rad_to_deg(worst_yaw_step) < 20.0,
+		"changing ends pans instead of cutting (worst step %.1f deg)" % rad_to_deg(worst_yaw_step)
+	)
+	_check(
+		inside_solid == "",
+		"the corner camera never sits inside solid geometry (entered %s)" % inside_solid
+	)
+	_player.clear_wall_press()
+	_room._update_camera_mode(_room.camera_transition_duration)
+	_room._update_camera_mode(_room.camera_transition_duration)
+	_test_pressed_camera_never_oscillates()
+
+
+## Two ways the contextual camera used to shake once it had settled, both of
+## which read in play as the view vibrating rather than as anything obviously
+## wrong: a wall clamp that fed its own next input, and a press that dropped and
+## re-entered on alternate frames at the outside corner of a block.
+func _test_pressed_camera_never_oscillates() -> void:
+	_scenario("a settled wall press holds a steady camera on every face and corner")
+	_reset()
+
+	var cases: Array = []
+	for i in _room.partition_positions.size():
+		var centre: Vector3 = _room.partition_positions[i]
+		var size: Vector3 = _room.partition_sizes[i]
+		for along in [-0.3, 0.0, 0.3]:
+			cases.append([Vector3(centre.x + size.x * along, 0.1, centre.z + size.z * 0.5 + 0.45), Vector3(0, 0, -1)])
+			cases.append([Vector3(centre.x + size.x * along, 0.1, centre.z - size.z * 0.5 - 0.45), Vector3(0, 0, 1)])
+			cases.append([Vector3(centre.x + size.x * 0.5 + 0.45, 0.1, centre.z + size.z * along), Vector3(-1, 0, 0)])
+			cases.append([Vector3(centre.x - size.x * 0.5 - 0.45, 0.1, centre.z + size.z * along), Vector3(1, 0, 0)])
+		# Standing off an outside corner and pushing into it diagonally.
+		for sx in [-1.0, 1.0]:
+			for sz in [-1.0, 1.0]:
+				cases.append([
+					Vector3(centre.x + (size.x * 0.5 + 0.4) * sx, 0.1, centre.z + (size.z * 0.5 + 0.4) * sz),
+					Vector3(-sx, 0, -sz).normalized(),
+				])
+
+	var oscillating := 0
+	var flapping := 0
+	var worst_step := 0.0
+	for case in cases:
+		_player.clear_wall_press()
+		_player.global_position = case[0]
+		_room._peek_blend = 0.0
+		_room._peek_contact_grace_left = 0.0
+		_room._peek_clamp_fraction = 1.0
+		_room._peek_target_transform = _room.camera.global_transform
+		var previous := Vector3.ZERO
+		var max_step := 0.0
+		var drops := 0
+		for frame in 160:
+			_player._update_wall_press(case[1])
+			_room._update_camera_mode(1.0 / 60.0)
+			if not _player.is_wall_pressed:
+				drops += 1
+			if frame > 120:
+				max_step = maxf(max_step, _room.peek_camera.global_position.distance_to(previous))
+			previous = _room.peek_camera.global_position
+		if max_step > 0.02:
+			oscillating += 1
+		# A press that neither holds for the whole run nor fails for the whole
+		# run is entering and leaving, which is the alternating-frame bug.
+		if drops > 0 and drops < 160:
+			flapping += 1
+		worst_step = maxf(worst_step, max_step)
+
+	_check(
+		oscillating == 0,
+		"no press position leaves the camera oscillating (%d of %d, worst %.3f m/frame)"
+		% [oscillating, cases.size(), worst_step]
+	)
+	_check(
+		flapping == 0,
+		"no press position enters and drops on alternate frames (%d of %d)" % [flapping, cases.size()]
+	)
+	_player.clear_wall_press()
+	_room._update_camera_mode(_room.camera_transition_duration)
+	_room._update_camera_mode(_room.camera_transition_duration)
+
+
+## Names the world box containing a point, or "" if it is in open space. Every
+## surface in the chamber is a single-sided box, so a camera inside one sees
+## straight through it.
+func _solid_containing(point: Vector3) -> String:
+	for child in _room.get_children():
+		var body := child as StaticBody3D
+		if body == null:
+			continue
+		var collider := body.get_node_or_null("Collision") as CollisionShape3D
+		if collider == null or not collider.shape is BoxShape3D:
+			continue
+		var local: Vector3 = collider.to_local(point)
+		var half: Vector3 = (collider.shape as BoxShape3D).size * 0.5
+		if absf(local.x) <= half.x and absf(local.y) <= half.y and absf(local.z) <= half.z:
+			return body.name
+	return ""
 
 
 func _test_prone_is_silent() -> void:
@@ -342,6 +579,88 @@ func _test_room_proportions_and_goal_readability() -> void:
 	)
 	_check(_room.has_node("Goal/GoalFrameTop"), "goal is framed as a visible extraction gate")
 	_check(_room.is_in_group("room"), "room geometry is exposed to the Soliton radar")
+
+	# At this pitch the view direction is close to the world up vector look_at
+	# resolves roll against, so any sideways aim tips the whole chamber on screen
+	# and takes the movement controls with it.
+	var basis: Basis = _room.camera.global_transform.basis
+	_check(
+		basis.x.is_equal_approx(Vector3.RIGHT),
+		"overhead camera is not rolled: world +X is exactly screen right (%s)" % basis.x.snappedf(0.001)
+	)
+	_check(
+		absf(_room.camera.global_rotation.y) < 0.0001,
+		"overhead camera has no yaw, so WASD lines up with the screen"
+	)
+	_test_set_dressing()
+
+
+## Set dressing is the one part of the room loaded from disk, so a missing or
+## renamed asset fails silently as a push_warning at runtime. These checks turn
+## that into a test failure, and pin the two rules the dressing must obey: it
+## never adds collision, and it never stands where the player walks.
+func _test_set_dressing() -> void:
+	var dressing := _room.get_node_or_null("SetDressing")
+	_check(dressing != null, "room has a set-dressing layer")
+	if dressing == null:
+		return
+
+	var props := dressing.get_children()
+	_check(props.size() >= 8, "set dressing places a full prop set (%d)" % props.size())
+
+	var half_x: float = _room.room_size.x * 0.5
+	var half_z: float = _room.room_size.y * 0.5
+	var meshed := 0
+	var overridden := 0
+	var solid := 0
+	var floor_level := 0
+	var escaped := ""
+	var sunk := ""
+	for prop in props:
+		var node := prop as Node3D
+		if node == null:
+			continue
+		var meshes := node.find_children("*", "MeshInstance3D", true, false)
+		if meshes.is_empty():
+			_check(false, "%s failed to load its model" % node.name)
+			continue
+		meshed += 1
+
+		# A prop reaching past the interior face of a wall pokes out the far side
+		# of it, and one below its own anchor sinks into whatever it stands on.
+		var bounds := AABB()
+		for i in meshes.size():
+			var mesh_instance := meshes[i] as MeshInstance3D
+			var world_aabb: AABB = mesh_instance.global_transform * mesh_instance.get_aabb()
+			bounds = world_aabb if i == 0 else bounds.merge(world_aabb)
+		var high: Vector3 = bounds.position + bounds.size
+		if (bounds.position.x < -half_x or high.x > half_x
+				or bounds.position.z < -half_z or high.z > half_z):
+			escaped = node.name
+		if bounds.position.y < node.position.y - 0.001:
+			sunk = node.name
+		var all_overridden := true
+		for mesh in meshes:
+			if (mesh as MeshInstance3D).material_override == null:
+				all_overridden = false
+		if all_overridden:
+			overridden += 1
+		if not node.find_children("*", "CollisionObject3D", true, false).is_empty():
+			solid += 1
+		# Anything resting on the floor must sit above it, or it z-fights.
+		if node.position.y < 1.0 and node.position.y > 0.0:
+			floor_level += 1
+
+	_check(meshed == props.size(), "every prop loaded its model (%d/%d)" % [meshed, props.size()])
+	_check(
+		overridden == props.size(),
+		"every prop is re-lit by the project's own shader (%d/%d)" % [overridden, props.size()]
+	)
+	_check(solid == 0, "set dressing adds no collision, so stealth routes stay exact")
+	_check(escaped == "", "no prop clips through a boundary wall (%s)" % escaped)
+	_check(sunk == "", "no prop sinks into the surface it rests on (%s)" % sunk)
+	_check(floor_level > 0, "some dressing sits at floor level, not only on cover")
+	_check(_room._fan != null, "the generator fan exists as an animated element")
 
 
 func _test_movement_noise_thresholds() -> void:

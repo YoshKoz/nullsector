@@ -3,7 +3,7 @@ extends Node3D
 ## Guard ears. Listens on the global NoiseBus rather than polling the player,
 ## so any future noise source works without touching guard code.
 
-signal noise_heard(position: Vector3)
+signal noise_heard(noise_position: Vector3)
 
 ## Scales every incoming noise radius. Above 1.0 makes this guard sharp-eared.
 @export var sensitivity: float = 1.0
@@ -26,10 +26,10 @@ func reset() -> void:
 	_cooldown = 0.0
 
 
-func _on_noise_emitted(position: Vector3, radius: float) -> void:
+func _on_noise_emitted(noise_position: Vector3, radius: float) -> void:
 	if _cooldown > 0.0:
 		return
-	if global_position.distance_to(position) > radius * sensitivity:
+	if global_position.distance_to(noise_position) > radius * sensitivity:
 		return
 	_cooldown = refractory_time
-	noise_heard.emit(position)
+	noise_heard.emit(noise_position)
