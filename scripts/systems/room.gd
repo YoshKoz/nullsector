@@ -119,6 +119,7 @@ const GOAL_LAYER := 8  # layer 4
 signal goal_reached
 
 var player: Player
+var pathfinder = preload("res://scripts/systems/guard_pathfinder.gd").new()
 ## The primary patrol, and the one the tuning and the tests address.
 var guard: Guard
 ## Every patrol in the area, in the order the level lists them.
@@ -152,6 +153,7 @@ func _ready() -> void:
 	_build_walls()
 	_build_partitions()
 	_build_set_dressing()
+	_build_guard_navigation()
 	_build_goal()
 	_build_camera()
 	_spawn_actors()
@@ -384,7 +386,7 @@ func _build_partitions() -> void:
 
 ## A sparse set of readable industrial props gives the repeated cover blocks
 ## identities without turning the VR chamber into a conventional space level.
-## They are display-only and sit above collision, so stealth routes stay exact.
+## Each model has solid bounds; guard navigation includes floor-level props.
 ##
 ## Every prop is authored at real-world scale and stripped of its own textures,
 ## then re-lit with the same world-space grid shader as the walls. That is what
@@ -404,7 +406,7 @@ func _build_set_dressing() -> void:
 	_add_prop(dressing, "SupplyRail", "Prop_Rail_3", Vector3(8.0, top, 0.4), 0.0)
 	_add_prop(dressing, "SupplyBarrelA", "Prop_Barrel_Large", Vector3(9.1, top, -1.6), 0.6)
 	_add_prop(dressing, "SupplyBarrelB", "Prop_Barrel_Large", Vector3(9.7, top, -1.0), -1.1)
-	_add_prop(dressing, "FloorVent", "Prop_Vent_Big", Vector3(-12.0, 0.07, 9.0), 0.0)
+	_add_prop(dressing, "FloorVent", "Prop_Vent_Big", Vector3(-12.0, 0.07, 10.7), 0.0)
 	# Marks the objective wall from across the room without adding HUD furniture.
 	# Mounted at the height its own origin encodes, and inset far enough that no
 	# part of the panel reaches the wall face behind it.
@@ -449,7 +451,82 @@ func _add_prop(
 	_apply_prop_material(model)
 	if rest_on_surface:
 		model.position.y -= _model_lowest_point(model)
+	if not _place_prop_without_overlap(anchor):
+		anchor.free()
+		return null
+	var bounds := _prop_bounds(anchor)
+	var body := StaticBody3D.new()
+	body.name = "PropCollision"
+	body.collision_layer = WORLD_LAYER
+	body.collision_mask = 0
+	anchor.add_child(body)
+	var collider := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	body.global_transform = Transform3D(Basis.IDENTITY, bounds.get_center())
+	shape.size = bounds.size
+	collider.shape = shape
+	body.add_child(collider)
 	return anchor
+
+
+func _prop_bounds(prop: Node3D) -> AABB:
+	var bounds := AABB()
+	var first := true
+	for node in prop.find_children("*", "MeshInstance3D", true, false):
+		var mesh := node as MeshInstance3D
+		var world_bounds := mesh.global_transform * mesh.get_aabb()
+		bounds = world_bounds if first else bounds.merge(world_bounds)
+		first = false
+	return bounds
+
+
+func _prop_fits(prop: Node3D) -> bool:
+	var bounds := _prop_bounds(prop).grow(-0.005)
+	var half := room_size * 0.5
+	if bounds.position.x < -half.x or bounds.end.x > half.x or bounds.position.z < -half.y or bounds.end.z > half.y or bounds.position.y < 0.0:
+		return false
+	for i in partition_positions.size():
+		var size: Vector3 = partition_sizes[i]
+		var centre: Vector3 = partition_positions[i] + Vector3.UP * size.y * 0.5
+		if bounds.intersects(AABB(centre - size * 0.5, size)):
+			return false
+	for other in prop.get_parent().get_children():
+		if other != prop and bounds.intersects(_prop_bounds(other)):
+			return false
+	return true
+
+
+func _place_prop_without_overlap(prop: Node3D) -> bool:
+	var supported := prop.position.y < 2.0
+	var initial := _prop_bounds(prop)
+	for i in partition_positions.size():
+		var footprint := Rect2(Vector2(initial.position.x, initial.position.z), Vector2(initial.size.x, initial.size.z))
+		if absf(initial.position.y - partition_sizes[i].y) < 0.05 and level.cover_rect(i).encloses(footprint):
+			supported = true
+	if supported and _prop_fits(prop):
+		return true
+	# Fixed dressing anchors may land in cover in generated rooms. Seat them
+	# on actual block tops, checking the entire model and its neighbours.
+	for i in partition_positions.size():
+		for x in [-0.25, 0.0, 0.25]:
+			for z in [-0.25, 0.0, 0.25]:
+				var bounds := _prop_bounds(prop)
+				var target: Vector3 = partition_positions[i] + Vector3(x * partition_sizes[i].x, partition_sizes[i].y + 0.02, z * partition_sizes[i].z)
+				prop.global_position += target - Vector3(bounds.get_center().x, bounds.position.y, bounds.get_center().z)
+				var footprint := Rect2(Vector2(_prop_bounds(prop).position.x, _prop_bounds(prop).position.z), Vector2(bounds.size.x, bounds.size.z))
+				if level.cover_rect(i).encloses(footprint) and _prop_fits(prop):
+					return true
+	return false
+
+
+func _build_guard_navigation() -> void:
+	var navigation_level := level.duplicate_level()
+	for prop in get_node("SetDressing").get_children():
+		var bounds := _prop_bounds(prop)
+		if bounds.position.y < Player.HEIGHT_STAND:
+			navigation_level.cover_positions.append(bounds.get_center())
+			navigation_level.cover_sizes.append(bounds.size)
+	pathfinder.build(navigation_level)
 
 
 ## Lowest Y of a model's geometry, in the anchor's own space.
@@ -670,6 +747,10 @@ func _update_camera_mode(delta: float) -> void:
 	peek_camera.global_transform = camera.global_transform.interpolate_with(
 		_peek_safe_transform, eased_blend
 	)
+	# Check the actual interpolated camera too: safe endpoints alone do not
+	# prevent the transition or follow smoothing from crossing a wall.
+	if eased_blend > 0.0:
+		peek_camera.global_position = _clamp_camera_position(peek_camera.global_position)
 	peek_camera.fov = lerpf(camera.fov, peek_camera_fov, eased_blend)
 	peek_camera.current = true
 
@@ -691,7 +772,7 @@ func _unobstructed_camera_point(target: Vector3, delta: float) -> Vector3:
 		return target
 
 	var space := get_world_3d().direct_space_state
-	var query := PhysicsRayQueryParameters3D.create(head, target, WORLD_LAYER)
+	var query := PhysicsRayQueryParameters3D.create(head, target, WORLD_LAYER | 4)
 	query.collide_with_areas = false
 	var hit := space.intersect_ray(query)
 
@@ -707,6 +788,23 @@ func _unobstructed_camera_point(target: Vector3, delta: float) -> Vector3:
 			_peek_clamp_fraction, wanted, CAMERA_CLAMP_RELEASE_RATE * delta
 		)
 	return head + span * _peek_clamp_fraction
+
+
+func _clamp_camera_position(target: Vector3) -> Vector3:
+	var head := player.global_position + Vector3.UP * 1.35
+	var shape := SphereShape3D.new()
+	shape.radius = 0.12
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape
+	query.transform = Transform3D(Basis.IDENTITY, target)
+	query.collision_mask = WORLD_LAYER | 4
+	var space := get_world_3d().direct_space_state
+	if space.intersect_shape(query, 1).is_empty():
+		return target
+	query.transform.origin = head
+	query.motion = target - head
+	var fractions := space.cast_motion(query)
+	return head + query.motion * fractions[0]
 
 
 func _spawn_actors() -> void:

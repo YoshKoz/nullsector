@@ -8,10 +8,7 @@ extends CharacterBody3D
 ## rule is the difference between generic stealth and MGS-style stealth, which
 ## is exactly what Milestone 1 exists to test.
 ##
-## Locomotion deliberately avoids NavigationAgent3D for now. It is still flagged
-## experimental in 4.7 and carries live bugs around gravity and finished-path
-## detection. One flat room does not need it. Everything routes through
-## _move_toward_point(), so dropping in a navmesh later is a one-method change.
+## All movement states use the room's shared cover navigation graph.
 
 enum State { PATROL, SUSPICIOUS, RADIOING, CHASE, SEARCH, RETURN }
 
@@ -50,6 +47,11 @@ var _has_target: bool = false
 var _look_timer: float = 0.0
 var _search_elapsed: float = 0.0
 var _material: ShaderMaterial
+var _path := PackedVector3Array()
+var _path_index := 0
+var _path_target := Vector3.INF
+var _repath_left := 0.0
+
 var _rng := RandomNumberGenerator.new()
 
 ## Body temperature by state, on the sensor's 0..1 scale.
@@ -81,6 +83,7 @@ func _ready() -> void:
 
 func _physics_process(delta: float) -> void:
 	state_time += delta
+	_repath_left = maxf(0.0, _repath_left - delta)
 	AlertManager.set_guard_sees_player(self, vision.has_line_of_sight)
 
 	match state:
@@ -129,6 +132,9 @@ func state_name() -> String:
 
 
 func reset() -> void:
+	_path.clear()
+	_path_target = Vector3.INF
+	_repath_left = 0.0
 	vision.reset()
 	hearing.reset()
 	_waypoint_index = 0
@@ -150,6 +156,7 @@ func _tick_patrol(delta: float) -> void:
 		return
 	var target: Vector3 = waypoints[_waypoint_index % waypoints.size()]
 	if _move_toward_point(target, _current_patrol_speed(), delta):
+		_path_target = Vector3.INF
 		_waypoint_index = (_waypoint_index + 1) % waypoints.size()
 		_pause_timer = waypoint_pause
 
@@ -196,6 +203,7 @@ func _tick_search(delta: float) -> void:
 		_set_state(State.RETURN)
 		return
 	if not _has_target or _move_toward_point(_target_point, _current_patrol_speed(), delta):
+		_path_target = Vector3.INF
 		_target_point = _pick_search_point()
 		_has_target = true
 
@@ -252,19 +260,38 @@ func _on_alert_state_changed(_old: int, new_state: int) -> void:
 # --- movement -------------------------------------------------------------
 
 
-## Single choke point for guard locomotion. Swap the body of this method for a
-## NavigationAgent3D query at Milestone 2 and every state gets pathfinding.
-## Returns true once the guard has arrived.
+## Returns true only after reaching the accessible end of the route.
 func _move_toward_point(target: Vector3, speed: float, delta: float) -> bool:
-	var to_target := target - global_position
-	to_target.y = 0.0
-	var dist := to_target.length()
-	if dist <= arrive_distance:
+	var room := get_parent() as Room
+	if room == null:
+		_halt()
+		return false
+	if _path_target == Vector3.INF or (_repath_left <= 0.0 and (target.distance_squared_to(_path_target) > 0.25 or _path.is_empty())):
+		_path = room.pathfinder.find_path(global_position, target)
+		_path_index = 1
+		_path_target = target
+		_repath_left = 0.35
+	if _path.is_empty():
+		_halt()
+		return false
+	while _path_index < _path.size():
+		var offset := _path[_path_index] - global_position
+		offset.y = 0.0
+		var threshold := arrive_distance if _path_index == _path.size() - 1 else 0.08
+		if offset.length() > threshold:
+			break
+		_path_index += 1
+	if _path_index >= _path.size():
 		_halt()
 		return true
+	var to_target := _path[_path_index] - global_position
+	to_target.y = 0.0
+	var dist := to_target.length()
 	var dir := to_target / dist
-	velocity.x = move_toward(velocity.x, dir.x * speed, ACCEL * delta)
-	velocity.z = move_toward(velocity.z, dir.z * speed, ACCEL * delta)
+	# Brake at bends so acceleration cannot cut through the padded corner.
+	var step_speed := minf(minf(speed, sqrt(2.0 * ACCEL * dist)), dist / maxf(delta, 0.001))
+	velocity.x = move_toward(velocity.x, dir.x * step_speed, ACCEL * delta)
+	velocity.z = move_toward(velocity.z, dir.z * step_speed, ACCEL * delta)
 	_face_direction(dir, delta)
 	return false
 
@@ -308,9 +335,15 @@ func _nearest_waypoint_index() -> int:
 
 func _pick_search_point() -> Vector3:
 	var origin := AlertManager.last_known_position
-	var angle := _rng.randf_range(0.0, TAU)
-	var radius := _rng.randf_range(1.0, search_radius)
-	return origin + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
+	var room := get_parent() as Room
+	for attempt in 16:
+		var angle := _rng.randf_range(0.0, TAU)
+		var radius := _rng.randf_range(1.0, search_radius)
+		var point := origin + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
+		if room != null and room.pathfinder.walkable(point) and not room.pathfinder.find_path(global_position, point).is_empty():
+			return point
+	return global_position
+
 
 
 # --- presentation ---------------------------------------------------------
@@ -318,6 +351,7 @@ func _pick_search_point() -> Vector3:
 
 func _set_state(new_state: State) -> void:
 	var was_radioing := state == State.RADIOING
+	_path_target = Vector3.INF
 	state = new_state
 	state_time = 0.0
 	# The escape window is the mechanic the whole demo tests, so it gets its own

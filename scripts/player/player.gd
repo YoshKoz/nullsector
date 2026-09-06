@@ -57,6 +57,8 @@ var is_wall_pressed: bool = false
 var wall_normal: Vector3 = Vector3.ZERO
 var wall_corner_position: Vector3 = Vector3.ZERO
 
+var _pressed_wall: StaticBody3D
+
 var _noise_cooldown: float = 0.0
 var _knock_cooldown: float = 0.0
 var _capsule: CapsuleShape3D
@@ -175,6 +177,7 @@ func try_knock() -> bool:
 ## restart can never leave the close camera active at the spawn point.
 func clear_wall_press() -> void:
 	is_wall_pressed = false
+	_pressed_wall = null
 	wall_normal = Vector3.ZERO
 	wall_corner_position = Vector3.ZERO
 
@@ -279,9 +282,13 @@ func _update_wall_press(direction: Vector3) -> void:
 	hit_normal.y = 0.0
 	hit_normal = hit_normal.normalized()
 	var body := hit["collider"] as StaticBody3D
-	is_wall_pressed = true
+	# Lock by collider and face; floor settling must not select the other end.
+	var same_face := is_wall_pressed and _pressed_wall == body and wall_normal.dot(hit_normal) > 0.99
 	wall_normal = hit_normal
-	wall_corner_position = _nearest_wall_corner(body, hit["position"] as Vector3)
+	if not same_face:
+		wall_corner_position = _nearest_wall_corner(body, hit["position"] as Vector3)
+	_pressed_wall = body
+	is_wall_pressed = true
 
 
 func _nearest_wall_corner(body: StaticBody3D, hit_position: Vector3) -> Vector3:
@@ -314,16 +321,6 @@ func _nearest_wall_corner(body: StaticBody3D, hit_position: Vector3) -> Vector3:
 	var second_dist := global_position.distance_to(second_global)
 	var nearest := first_global if first_dist <= second_dist else second_global
 
-	# The original MGS corner view behaves like a discrete authored shot. Once an
-	# end is selected, keep it for this wall press; release and press again to
-	# compose a view from the other end.
-	if is_wall_pressed:
-		var held_first := wall_corner_position.is_equal_approx(first_global)
-		var held_second := wall_corner_position.is_equal_approx(second_global)
-		if held_first:
-			return first_global
-		if held_second:
-			return second_global
 	return nearest
 
 

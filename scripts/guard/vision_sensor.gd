@@ -33,6 +33,8 @@ var last_seen_position: Vector3 = Vector3.ZERO
 
 var _player: Node3D = null
 var _spotted_emitted: bool = false
+var _outline_frame: int = -1
+var _outline := PackedVector3Array()
 
 
 func _physics_process(delta: float) -> void:
@@ -56,6 +58,7 @@ func _physics_process(delta: float) -> void:
 
 
 func reset() -> void:
+	_outline_frame = -1
 	suspicion = 0.0
 	has_line_of_sight = false
 	_spotted_emitted = false
@@ -73,6 +76,57 @@ func get_effective_range() -> float:
 
 func get_effective_fov() -> float:
 	return fov_degrees * AlertManager.get_fov_multiplier()
+
+
+## World-space floor footprint shared by the radar and the 3D overlay.
+## Rays stop at the first world collider, just like the detection sensor.
+func get_visible_outline() -> PackedVector3Array:
+	var frame := Engine.get_physics_frames()
+	if _outline_frame == frame:
+		return _outline
+	_outline_frame = frame
+	_outline.clear()
+	var eye := global_position + Vector3.UP * eye_height
+	var forward := -global_transform.basis.z
+	var heading := atan2(forward.z, forward.x)
+	var half_fov := deg_to_rad(get_effective_fov()) * 0.5
+	var sight_range := get_effective_range()
+	var angles: Array[float] = []
+	for i in 49:
+		angles.append(lerpf(-half_fov, half_fov, float(i) / 48.0))
+	# Sample both sides of obstacle corners as well as the regular arc. This
+	# preserves sharp shadow edges instead of cutting triangles through cover.
+	var room := get_parent().get_parent() as Room
+	if room != null:
+		var rectangles: Array[Rect2] = [Rect2(-room.room_size * 0.5, room.room_size)]
+		for i in room.level.cover_positions.size():
+			rectangles.append(room.level.cover_rect(i))
+		for rect in rectangles:
+			for corner in [rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)]:
+				var offset: Vector2 = corner - Vector2(eye.x, eye.z)
+				var angle := wrapf(offset.angle() - heading, -PI, PI)
+				for epsilon in [-0.0001, 0.0, 0.0001]:
+					var sample: float = angle + epsilon
+					if sample > -half_fov and sample < half_fov:
+						angles.append(sample)
+	angles.sort()
+	_outline.append(global_position)
+	var space := get_world_3d().direct_space_state
+	var previous_angle := -INF
+	for angle in angles:
+		if angle - previous_angle < 0.000001:
+			continue
+		previous_angle = angle
+		var direction := Vector3(cos(heading + angle), 0.0, sin(heading + angle))
+		var endpoint := eye + direction * sight_range
+		var query := PhysicsRayQueryParameters3D.create(eye, endpoint, world_mask)
+		query.collide_with_areas = false
+		var hit := space.intersect_ray(query)
+		if not hit.is_empty():
+			endpoint = hit.position
+		endpoint.y = global_position.y
+		_outline.append(endpoint)
+	return _outline
 
 
 # --- internals -----------------------------------------------------------

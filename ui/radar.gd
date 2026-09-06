@@ -22,8 +22,6 @@ const COLOR_CONE := Color(1.0, 0.48, 0.10, 0.20)
 const COLOR_CONE_HOT := Color(1.0, 0.82, 0.22, 0.40)
 const COLOR_JAM := Color(0.98, 0.24, 0.16)
 
-const CONE_SEGMENTS := 18
-
 var _rng := RandomNumberGenerator.new()
 var _player: Node3D = null
 var _font: Font
@@ -182,25 +180,24 @@ func _draw_cone(guard_px: Vector2, guard: Guard, scale_px: float) -> void:
 	var sensor := guard.vision
 	if sensor == null:
 		return
-	var range_px: float = sensor.get_effective_range() * scale_px
-	var half_fov: float = deg_to_rad(sensor.get_effective_fov()) * 0.5
-
-	# World forward is -Z; on a north-up radar that maps straight to (x, z).
-	var forward := -guard.global_transform.basis.z
-	var base_angle := atan2(forward.z, forward.x)
-
 	var points := PackedVector2Array()
-	points.append(guard_px)
-	for i in CONE_SEGMENTS + 1:
-		var t := float(i) / float(CONE_SEGMENTS)
-		var a := base_angle - half_fov + half_fov * 2.0 * t
-		points.append(guard_px + Vector2(cos(a), sin(a)) * range_px)
+	for world_point in sensor.get_visible_outline():
+		var offset := world_point - guard.global_position
+		points.append(guard_px + Vector2(offset.x, offset.z) * scale_px)
 
 	var hot: bool = sensor.suspicion > 0.05
 	var color: Color = COLOR_CONE_HOT if hot else COLOR_CONE
 	if hot:
 		color.a = lerpf(COLOR_CONE.a, COLOR_CONE_HOT.a, sensor.suspicion)
-	draw_colored_polygon(points, color)
+	# Keep contacts beyond the radar edge from spilling into the HUD.
+	var radar_edge := PackedVector2Array()
+	var radius := minf(size.x, size.y) * 0.5 - 4.0
+	for i in 64:
+		var angle := TAU * float(i) / 64.0
+		radar_edge.append(size * 0.5 + Vector2(cos(angle), sin(angle)) * radius)
+	for clipped in Geometry2D.intersect_polygons(points, radar_edge):
+		if clipped.size() >= 3:
+			draw_colored_polygon(clipped, color)
 
 
 func _draw_player_marker(centre: Vector2, player: Node3D) -> void:

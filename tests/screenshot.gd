@@ -37,6 +37,26 @@ func _run() -> void:
 	await _settle(40)
 	await _shot("01_normal")
 
+	# Regression positions where transparent sorting used to hide the operative.
+	player.set_physics_process(false)
+	player.global_position = Vector3(-12.0, 0.01, 9.0)
+	await _settle(5)
+	await _shot("01b_west_wall")
+	player.global_position = Vector3(-4.5, 0.01, -11.1)
+	await _settle(5)
+	await _shot("01c_north_wall")
+	player.global_position = Vector3(-2.6, 0.01, 1.45)
+	player._update_wall_press(Vector3.FORWARD)
+	await _settle(30)
+	await _shot("01d_corner_before_midpoint")
+	player.global_position = Vector3(-1.6, 0.001, 1.45)
+	player._update_wall_press(Vector3.FORWARD)
+	await _settle(30)
+	await _shot("01e_corner_after_midpoint")
+	player.clear_wall_press()
+	await _settle(30)
+	player.set_physics_process(true)
+
 	# 2: player standing in the guard's cone, suspicion climbing.
 	guard.waypoints = [Vector3(-12.0, 0.0, -10.0)]
 	guard.global_position = Vector3(-12.0, 0.1, -10.0)

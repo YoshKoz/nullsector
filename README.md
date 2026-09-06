@@ -47,7 +47,7 @@ heat. That is not decoration, it is the readability model:
   element for guard state because the guard *is* the readout.
 - **You are the hottest thing in the room**, so you can always find yourself.
 - **Cold means solid.** Cover reads as a cold mass with a lit top face; powered
-  machinery reads warm. Warm scenery is never cover.
+  machinery reads warm and also has solid collision bounds.
 - **The extraction gate is cold and bright** — open air on the far side of it —
   so it can never be mistaken for a body or a machine.
 
@@ -156,8 +156,8 @@ Imported models are stripped of their own textures and materials and re-lit by
 `shaders/vr_prop.gdshader`, a rim-light pass with no scene lights involved. That
 keeps detailed geometry inside the untextured VR aesthetic rather than beside
 it, and it does the same job for the props that the grid shader does for the
-room. Set dressing is amber where cover is cyan, which is also the tell that
-tells the player what is and is not solid: none of it has collision.
+room. Set dressing reads warmer than structural cover. Props have collision,
+and guards route around floor-level equipment.
 
 ## Tests
 
@@ -165,11 +165,10 @@ tells the player what is and is not solid: none of it has collision.
 godot --headless --path . res://tests/test_stealth.tscn
 ```
 
-108 checks covering the radio-interrupt escape, cover blocking sight, wall-press
+Checks covering the radio-interrupt escape, cover blocking sight, wall-press
 corner cameras, prone
 defeating detection at range, stance dimensions and speeds, room-scale visual
-landmarks, set dressing loading without adding collision or clipping through
-walls, the corner camera holding one end of its cover and staying out of solid
+landmarks, solid set dressing without overlaps or clipping through walls, the corner camera holding one end of its cover and staying out of solid
 geometry, movement-driven hearing thresholds, the full alert decay chain,
 mission win/lose, and the level framework: every area validating, the same seed
 reproducing the same layout, 60 generated seeds all being playable, and the
@@ -189,11 +188,10 @@ Weapons, mission select, briefings, unlock progression, ranking and timers,
 rigged character models and animation, CQC, first-person view, multi-room camera
 handoff, and navmesh pathfinding.
 
-There is one open rendering bug: bodies standing within about three metres of
-the west or north shell wall are not drawn from the fixed camera. It is worked
-around rather than fixed, and written up in `docs/known-issues.md`.
+The thermal shaders now use opaque depth rendering, fixing disappearing actors
+near shell walls. See `docs/known-issues.md` for the diagnosis and regression views.
 
-`NavigationAgent3D` is skipped on purpose. It is still flagged experimental in
-4.7 and carries live bugs around gravity and finished-path detection. One flat
-room does not need it, and all guard locomotion routes through
-`Guard._move_toward_point()`, so adding a navmesh later is a one-method change.
+Guards use a shared A* visibility graph around the cover footprints. Patrol,
+pursuit, investigation, search and return all follow collision-safe legs with
+clearance for the guard capsule. Moving targets refresh the route periodically;
+search points must be reachable, and knocks inside cover resolve to nearby floor.

@@ -28,14 +28,14 @@ radial_segments = 12
 rings = 6
 
 [sub_resource type="PrismMesh" id="PrismMesh_player_prow"]
-size = Vector3(0.5, 0.62, 0.16)
+size = Vector3(0.26, 0.08, 0.16)
 
 [sub_resource type="BoxMesh" id="BoxMesh_player_legs"]
 size = Vector3(0.26, 0.72, 0.24)
 
 [node name="Player" type="CharacterBody3D" groups=["player"]]
 collision_layer = 2
-collision_mask = 1
+collision_mask = 5
 script = ExtResource("1_player")
 
 [node name="Collider" type="CollisionShape3D" parent="."]
@@ -61,11 +61,12 @@ mesh = SubResource("BoxMesh_player_legs")
 material_override = SubResource("ShaderMaterial_player")
 
 [node name="Facing" type="MeshInstance3D" parent="Body"]
-transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.3, -0.22)
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.3, -0.16)
 mesh = SubResource("PrismMesh_player_prow")
 material_override = SubResource("ShaderMaterial_player")
 
 [node name="OcclusionSilhouette" type="Node3D" parent="Body"]
+visible = false
 scale = Vector3(1.04, 1.04, 1.04)
 
 [node name="Torso" type="MeshInstance3D" parent="Body/OcclusionSilhouette"]
@@ -84,6 +85,6 @@ mesh = SubResource("BoxMesh_player_legs")
 material_override = SubResource("ShaderMaterial_occlusion")
 
 [node name="Facing" type="MeshInstance3D" parent="Body/OcclusionSilhouette"]
-transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.3, -0.22)
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.3, -0.16)
 mesh = SubResource("PrismMesh_player_prow")
 material_override = SubResource("ShaderMaterial_occlusion")

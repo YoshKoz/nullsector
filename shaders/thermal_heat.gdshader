@@ -53,5 +53,4 @@ void fragment() {
 	float t = heat - rim * edge_cooling * (1.0 - up * 0.7);
 
 	ALBEDO = ironbow(t) * radiance;
-	ALPHA = 1.0;
 }
