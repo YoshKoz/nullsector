@@ -103,6 +103,12 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= GRAVITY * delta
 
 	move_and_slide()
+	# See Player._physics_process: the floor's top is always exactly y = 0, so
+	# a missed is_on_floor() frame is clamped here rather than left to tunnel.
+	if global_position.y < 0.0:
+		global_position.y = 0.0
+		velocity.y = 0.0
+
 	_update_color()
 
 

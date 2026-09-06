@@ -40,6 +40,7 @@ var _radio_call: AudioStream
 var _radio_cancel: AudioStream
 var _radar_jam: AudioStream
 var _ambience: AudioStream
+var _shutting_down := false
 
 
 func _ready() -> void:
@@ -81,6 +82,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _shutting_down:
+		return
 	if _radio_blips_left <= 0:
 		return
 	_radio_blip_timer -= delta
@@ -92,6 +95,8 @@ func _process(delta: float) -> void:
 
 
 func _on_noise_emitted(_position: Vector3, radius: float) -> void:
+	if _shutting_down:
+		return
 	if radius >= 11.0:
 		_play(_wall_knock, -7.0, _rng.randf_range(0.93, 1.06))
 		return
@@ -106,6 +111,8 @@ func _on_noise_emitted(_position: Vector3, radius: float) -> void:
 
 
 func _on_alert_state_changed(old_state: int, new_state: int) -> void:
+	if _shutting_down:
+		return
 	if new_state == AlertManager.State.ALERT:
 		_radio_blips_left = 0
 		_play_alert_burst()
@@ -143,6 +150,8 @@ func _play_alert_burst() -> void:
 	for i in ALERT_BURST_COUNT:
 		if i > 0:
 			await get_tree().create_timer(ALERT_BURST_INTERVAL).timeout
+		if _shutting_down:
+			return
 		# Each beep sits a semitone above the last, which reads as escalation.
 		_play(_alert_beep, -5.0, 1.0 + 0.06 * i)
 
@@ -159,7 +168,7 @@ func _load_looping(path: String) -> AudioStream:
 
 
 func _play(stream: AudioStream, volume_db: float, pitch: float = 1.0) -> void:
-	if stream == null:
+	if _shutting_down or stream == null:
 		return
 	var player := _pool[0]
 	for candidate in _pool:
@@ -170,3 +179,43 @@ func _play(stream: AudioStream, volume_db: float, pitch: float = 1.0) -> void:
 	player.volume_db = volume_db
 	player.pitch_scale = pitch
 	player.play()
+
+
+## Stop active playback before the audio server and imported Ogg resources are
+## torn down. This also gives headless runners a deterministic cleanup point.
+func shutdown() -> void:
+	if _shutting_down:
+		return
+	_shutting_down = true
+	_radio_blips_left = 0
+	for player in _pool:
+		player.stop()
+		player.stream = null
+		player.queue_free()
+	_pool.clear()
+	if _radar_player != null:
+		_radar_player.stop()
+		_radar_player.stream = null
+		_radar_player.queue_free()
+		_radar_player = null
+	if _ambience_player != null:
+		var ogg := _ambience_player.stream as AudioStreamOggVorbis
+		if ogg != null:
+			ogg.loop = false
+		_ambience_player.stop()
+		_ambience_player.stream = null
+		_ambience_player.queue_free()
+		_ambience_player = null
+	_wall_knock = null
+	_footstep_metal = null
+	_alert_beep = null
+	_confirmation = null
+	_ui_switch = null
+	_radio_call = null
+	_radio_cancel = null
+	_radar_jam = null
+	_ambience = null
+
+
+func _exit_tree() -> void:
+	shutdown()

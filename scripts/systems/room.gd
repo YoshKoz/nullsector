@@ -79,15 +79,15 @@ extends Node3D
 ## The HUD owns the right-hand rail, so shift the whole camera east to keep the
 ## complete arena centred in the remaining playfield.
 @export var camera_look_offset_x: float = 4.0
-## Time taken to ease between the overhead and contextual cover views.
-@export var camera_transition_duration: float = 0.55
+## The original MGS corner view is a brief, decisive shift. Keeping this short
+## avoids a long sweep across most of the screen.
+@export var camera_transition_duration: float = 0.16
+## Once in the corner view, follow the operative with enough damping to avoid
+## reproducing every tiny correction against the collision wall.
+@export var peek_camera_follow_rate: float = 5.0
 ## Prevents a single missed wall probe from reversing the camera transition.
 @export var camera_contact_grace: float = 0.08
 @export var peek_camera_fov: float = 58.0
-## How fast the contextual camera chases its aim point, in units per second of
-## exponential follow. High enough to track the operative, low enough that
-## changing which end of the cover is being watched reads as a pan.
-@export var camera_target_follow_rate: float = 5.0
 
 ## Thermal palette. The chamber is cold and almost black; the only bright things
 ## in the frame are the ones giving off heat. Both are populated from the level,
@@ -128,7 +128,9 @@ var peek_camera: Camera3D
 var _peek_blend := 0.0
 var _peek_contact_grace_left := 0.0
 var _peek_target_transform := Transform3D.IDENTITY
+var _peek_safe_transform := Transform3D.IDENTITY
 var _peek_clamp_fraction := 1.0
+var _peek_latched := false
 
 var _fan: Node3D
 
@@ -170,6 +172,8 @@ func reset() -> void:
 	if is_instance_valid(camera):
 		_peek_blend = 0.0
 		_peek_contact_grace_left = 0.0
+		_peek_latched = false
+		_peek_safe_transform = camera.global_transform
 		peek_camera.global_transform = camera.global_transform
 		camera.current = true
 	for i in guards.size():
@@ -591,8 +595,9 @@ func _build_camera() -> void:
 	add_child(peek_camera)
 
 
-## Metal Gear-style contextual view: pressing into cover smoothly moves from
-## overhead to close behind the operative and aims beyond the nearest end.
+## Metal Gear-style contextual view: pressing into cover briefly shifts from
+## the fixed overhead view to a corner composition. The chosen end is latched
+## for the whole press, while the composition smoothly follows the operative.
 func _update_camera_mode(delta: float) -> void:
 	if not is_instance_valid(player) or not is_instance_valid(peek_camera):
 		return
@@ -607,28 +612,31 @@ func _update_camera_mode(delta: float) -> void:
 
 		var desired_position := (
 			player.global_position
-			- toward_corner * 1.7
-			+ player.wall_normal * 2.15
-			+ Vector3.UP * 2.55
+				- toward_corner * 1.7
+				+ player.wall_normal * 2.15
+				+ Vector3.UP * 2.55
 		)
 		var look_target := (
 			player.wall_corner_position
-			+ toward_corner * 2.4
-			+ player.wall_normal * 0.3
-			+ Vector3.UP * 0.9
+				+ toward_corner * 2.4
+				+ player.wall_normal * 0.3
+				+ Vector3.UP * 0.9
 		)
-		var desired := Transform3D(Basis.IDENTITY, desired_position).looking_at(
+		_peek_target_transform = Transform3D(Basis.IDENTITY, desired_position).looking_at(
 			look_target, Vector3.UP
 		)
-		# Switching to the wall's other end moves the aim point the length of the
-		# cover in one frame. Chasing the target instead of assuming it turns that
-		# into a deliberate pan; on the first frame of a press there is nothing to
-		# pan from, so it is taken as-is.
-		if _peek_blend <= 0.0:
-			_peek_target_transform = desired
+		var just_latched := not _peek_latched
+		if just_latched:
+			_peek_clamp_fraction = 1.0
+			_peek_latched = true
+
+		var safe_target := _peek_target_transform
+		safe_target.origin = _unobstructed_camera_point(_peek_target_transform.origin, delta)
+		if just_latched:
+			_peek_safe_transform = safe_target
 		else:
-			var follow := 1.0 - exp(-camera_target_follow_rate * delta)
-			_peek_target_transform = _peek_target_transform.interpolate_with(desired, follow)
+			var follow_weight := 1.0 - exp(-peek_camera_follow_rate * delta)
+			_peek_safe_transform = _peek_safe_transform.interpolate_with(safe_target, follow_weight)
 
 	else:
 		_peek_contact_grace_left = maxf(_peek_contact_grace_left - delta, 0.0)
@@ -640,6 +648,7 @@ func _update_camera_mode(delta: float) -> void:
 
 	if _peek_blend <= 0.0 and not wants_peek:
 		_peek_clamp_fraction = 1.0
+		_peek_latched = false
 		peek_camera.global_transform = camera.global_transform
 		peek_camera.fov = camera.fov
 		camera.current = true
@@ -655,14 +664,11 @@ func _update_camera_mode(delta: float) -> void:
 	# here is a single-sided box, so a camera inside one sees through it and the
 	# level appears to vanish.
 	#
-	# The clamp is applied to a copy, never written back into the stored target.
-	# Feeding a clamped position into the next frame's smoothing makes the clamp
-	# its own input: it releases as soon as it takes effect, and the camera then
-	# oscillates between clamped and free at frame rate.
-	var safe_target := _peek_target_transform
-	safe_target.origin = _unobstructed_camera_point(safe_target.origin, delta)
+	# The collision-safe composition follows through a damped transform. Small
+	# corrections against cover therefore do not shake the view, but walking
+	# along the wall still keeps the operative framed.
 	peek_camera.global_transform = camera.global_transform.interpolate_with(
-		safe_target, eased_blend
+		_peek_safe_transform, eased_blend
 	)
 	peek_camera.fov = lerpf(camera.fov, peek_camera_fov, eased_blend)
 	peek_camera.current = true
