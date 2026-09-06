@@ -88,5 +88,4 @@ void fragment() {
 	c += sensor_color * sweep_gain * sweep * (0.35 + 0.65 * up);
 
 	ALBEDO = c;
-	ALPHA = 1.0;
 }

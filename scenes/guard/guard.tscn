@@ -6,7 +6,7 @@
 [ext_resource type="Shader" path="res://shaders/thermal_heat.gdshader" id="4_heat"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_guard"]
-radius = 0.3
+radius = 0.44
 height = 1.8
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_guard"]
@@ -32,7 +32,7 @@ size = Vector3(0.5, 0.7, 0.36)
 
 [node name="Guard" type="CharacterBody3D" groups=["guard"]]
 collision_layer = 4
-collision_mask = 1
+collision_mask = 7
 script = ExtResource("1_guard")
 
 [node name="Collider" type="CollisionShape3D" parent="."]
@@ -40,7 +40,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
 shape = SubResource("CapsuleShape3D_guard")
 
 [node name="Body" type="Node3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+transform = Transform3D(0.65, 0, 0, 0, 1, 0, 0, 0, 0.65, 0, 0.9, 0)
 
 [node name="Mesh" type="MeshInstance3D" parent="Body"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.18, 0)

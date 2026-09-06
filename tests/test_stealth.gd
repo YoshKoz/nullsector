@@ -20,8 +20,8 @@ var _guard: Guard
 
 # An open corner of the room with no cover between the two points, so vision
 # tests are not accidentally blocked by a partition.
-const CLEAR_GUARD_POS := Vector3(-12.0, 0.0, -10.0)
-const CLEAR_PLAYER_POS := Vector3(-7.0, 0.0, -10.0)
+const CLEAR_GUARD_POS := Vector3(-12.0, 0.0, -10.8)
+const CLEAR_PLAYER_POS := Vector3(-7.0, 0.0, -10.8)
 
 # The west-middle block crosses this line and is tall enough to break the
 # eye-to-chest ray between these two points.
@@ -50,6 +50,13 @@ func _run() -> void:
 		get_tree().quit(1)
 		return
 
+	# Isolate single-guard scenarios from the additional live patrols.
+	for sentry in _room.guards:
+		if sentry != _guard:
+			sentry.process_mode = Node.PROCESS_MODE_DISABLED
+			sentry.collision_layer = 0
+			sentry.collision_mask = 0
+
 	# Pin the guard in place so tests control facing, not the patrol route.
 	_guard.waypoints = [CLEAR_GUARD_POS]
 
@@ -58,6 +65,7 @@ func _run() -> void:
 	await _test_radio_completion_raises_alert()
 	await _test_prone_avoids_detection()
 	await _test_cover_blocks_sight()
+	await _test_visible_cone_stops_at_cover()
 	await _test_noise_triggers_investigation()
 	await _test_wall_knock_distracts_guard()
 	await _test_wall_press_switches_to_corner_camera()
@@ -68,6 +76,8 @@ func _run() -> void:
 	await _test_alert_decays_through_states()
 	await _test_goal_completes_mission()
 	_test_level_framework()
+	await _test_guard_pathfinding()
+	await _test_solid_objects()
 
 	print("")
 	if _failures == 0:
@@ -211,7 +221,7 @@ func _test_radio_completion_raises_alert() -> void:
 func _test_prone_avoids_detection() -> void:
 	_scenario("going prone shrinks sight range enough to break detection")
 	# 9 m out: inside the 14 m standing range, outside the 6.3 m prone range.
-	var far_pos := Vector3(-3.0, 0.1, -9.0)
+	var far_pos := Vector3(-3.0, 0.1, -10.8)
 
 	await _setup_clear_sightline(far_pos)
 	await _wait(0.8)
@@ -368,6 +378,7 @@ func _test_corner_camera_stays_in_the_room() -> void:
 	var switches := 0
 	for i in 40:
 		_player.global_position.x = -2.5 + (0.06 if i % 2 == 0 else -0.06)
+		_player.global_position.y = 0.001 + i * 0.0001
 		_player._update_wall_press(press)
 		if not _player.wall_corner_position.is_equal_approx(corner_before):
 			switches += 1
@@ -607,7 +618,7 @@ func _test_room_proportions_and_goal_readability() -> void:
 ## Set dressing is the one part of the room loaded from disk, so a missing or
 ## renamed asset fails silently as a push_warning at runtime. These checks turn
 ## that into a test failure, and pin the two rules the dressing must obey: it
-## never adds collision, and it never stands where the player walks.
+## stays solid, and its bounds never overlap walls or neighbouring props.
 func _test_set_dressing() -> void:
 	var dressing := _room.get_node_or_null("SetDressing")
 	_check(dressing != null, "room has a set-dressing layer")
@@ -665,7 +676,7 @@ func _test_set_dressing() -> void:
 		overridden == props.size(),
 		"every prop is re-lit by the project's own shader (%d/%d)" % [overridden, props.size()]
 	)
-	_check(solid == 0, "set dressing adds no collision, so stealth routes stay exact")
+	_check(solid == props.size(), "every prop has collision to prevent actors and cameras passing through")
 	_check(escaped == "", "no prop clips through a boundary wall (%s)" % escaped)
 	_check(sunk == "", "no prop sinks into the surface it rests on (%s)" % sunk)
 	_check(floor_level > 0, "some dressing sits at floor level, not only on cover")
@@ -812,3 +823,111 @@ func _check(condition: bool, description: String) -> bool:
 		_failures += 1
 		print("   FAIL  %s" % description)
 	return condition
+
+
+func _test_guard_pathfinding() -> void:
+	_scenario("guards navigate around cover and resume their patrol")
+	_reset()
+	var route: PackedVector3Array = _room.pathfinder.find_path(Vector3(-12, 0, 3), Vector3(-12, 0, -5))
+	_check(route.size() > 2, "blocked pursuit takes a route around the partition")
+	var safe := not route.is_empty()
+	for i in range(1, route.size()):
+		safe = safe and _room.pathfinder.clear_segment(route[i - 1], route[i])
+	_check(safe, "every pursuit leg leaves room for the guard capsule")
+	var knock_route: PackedVector3Array = _room.pathfinder.find_path(Vector3(-12, 0, 3), Vector3(-11, 0, -1))
+	_check(not knock_route.is_empty() and _room.pathfinder.walkable(knock_route[-1]), "a target inside cover resolves to accessible floor")
+	_guard.set_physics_process(false)
+	_guard.vision.set_physics_process(false)
+	_guard.hearing.set_physics_process(false)
+	_guard.global_position = Vector3(-12, 0, 3) + Vector3.UP * 0.01
+	_guard.velocity = Vector3.ZERO
+	_guard._path_target = Vector3.INF
+	var arrived := false
+	for frame in 1200:
+		arrived = _guard._move_toward_point(Vector3(-12, 0, -5), _guard.alert_speed, 1.0 / 60.0)
+		_guard.move_and_slide()
+		if arrived:
+			break
+		await get_tree().physics_frame
+	_check(arrived and _guard.global_position.distance_to(Vector3(-12, 0, -5)) < 0.7, "guard physically reaches the far side of cover without getting stuck")
+	_guard.waypoints = [Vector3(-12, 0, 3)]
+	_guard._set_state(Guard.State.RETURN)
+	for frame in 1200:
+		_guard._tick_return(1.0 / 60.0)
+		_guard.move_and_slide()
+		if _guard.state == Guard.State.PATROL:
+			break
+		await get_tree().physics_frame
+	_check(_guard.state == Guard.State.PATROL and _guard.global_position.distance_to(Vector3(-12, 0, 3)) < 0.7, "guard routes back around cover and resumes patrol")
+	_guard.set_physics_process(true)
+	_guard.vision.set_physics_process(true)
+	_guard.hearing.set_physics_process(true)
+	_reset()
+
+	var failed_area := -1
+	for area in LevelLibrary.area_count():
+		var definition := LevelLibrary.area(area)
+		var navigation = preload("res://scripts/systems/guard_pathfinder.gd").new()
+		navigation.build(definition)
+		for patrol in definition.guard_routes:
+			for point in patrol:
+				if navigation.find_path(point, definition.player_spawn).is_empty():
+					failed_area = area
+	_check(failed_area == -1, "all library patrol points can route to the spawn (failed area %d)" % failed_area)
+
+
+func _test_visible_cone_stops_at_cover() -> void:
+	_scenario("displayed sight ends at the first wall")
+	_reset()
+	_guard.set_physics_process(false)
+	_guard.global_position = Vector3(-12.0, 0.01, 3.0)
+	_guard.rotation.y = 0.0
+	await get_tree().physics_frame
+	_guard.vision._outline_frame = -1
+	var outline := _guard.vision.get_visible_outline()
+	var centre_distance := INF
+	var has_open_ray := false
+	var leaks := false
+	for point in outline:
+		var offset := point - _guard.global_position
+		if absf(offset.x) < 0.001 and offset.z < -0.01:
+			centre_distance = minf(centre_distance, offset.length())
+		if offset.length() > 3.0:
+			has_open_ray = true
+		if offset.length() > 0.01:
+			var eye := _guard.global_position + Vector3.UP * _guard.vision.eye_height
+			var query := PhysicsRayQueryParameters3D.create(eye, eye + offset * 0.999, Room.WORLD_LAYER)
+			leaks = leaks or not _guard.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+	_check(absf(centre_distance - 1.5) < 0.02, "forward cone ray ends on the partition face")
+	_check(has_open_ray, "unblocked rays still extend past the nearby partition")
+	_check(not leaks, "no sight ray extends through a wall or cover")
+	_guard.set_physics_process(true)
+	_reset()
+
+
+func _test_solid_objects() -> void:
+	_scenario("characters and props remain outside other solids")
+	_reset()
+	_player.set_physics_process(false)
+	_guard.set_physics_process(false)
+	_player.global_position = Vector3(-3, 0.01, 9.5)
+	_guard.global_position = Vector3(0, 0.01, 9.5)
+	await get_tree().physics_frame
+	var collision := _player.move_and_collide(Vector3(5, 0, 0))
+	_check(collision != null and collision.get_collider() == _guard, "player movement stops at a guard body")
+	_check(_player.global_position.distance_to(_guard.global_position) >= 0.68, "colliding actors retain their combined body clearance")
+	_player.set_physics_process(true)
+	_guard.set_physics_process(true)
+	_reset()
+	var overlap := ""
+	for area in LevelLibrary.area_count():
+		var room := Room.new()
+		room.level = LevelLibrary.area(area)
+		get_tree().root.add_child(room)
+		room.set_process(false)
+		for prop in room.get_node("SetDressing").get_children():
+			if not room._prop_fits(prop):
+				overlap = "%d/%s" % [area, prop.name]
+		room.free()
+	_check(overlap == "", "props avoid other props, cover and shell walls in every area (%s)" % overlap)
+	_room.camera.current = true

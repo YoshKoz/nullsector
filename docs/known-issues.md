@@ -2,7 +2,13 @@
 
 ## Bodies near the west and north shell walls are not drawn
 
-**Status:** open, cause not established. Worked around, not fixed.
+**Status:** fixed. `thermal_surface` and `thermal_heat` wrote `ALPHA = 1.0`,
+which puts even fully opaque objects into Godot's transparent sorting pipeline.
+Removing those writes restores opaque depth testing. Rendered regression images
+now show the operative at both `(-12, 0.01, 9)` and `(-4.5, 0.01, -11.1)`.
+The screenshot harness captures these positions on every run.
+
+The investigation below records the original symptom and attempted workarounds.
 
 **Symptom.** An actor standing roughly three metres or less from the west wall
 is not rendered at all. The radar still shows it in the right place and the
@@ -41,7 +47,7 @@ constraint would reject good layouts for the wrong reason.
 
 **Workaround.** The training chamber's player spawn moved from `(-12, 0, 9)` to
 `(-9, 0, 9.5)`, and `LevelGenerator.SHELL_CLEARANCE` keeps generated spawns,
-goals and patrol points off the shell. The bug itself is untouched.
+goals and patrol points off the shell. The spawn clearance is retained as a layout preference.
 
 **A warning about investigating this.** Sampling pixels out of
 `get_viewport().get_texture().get_image()` is not reliable here. The render

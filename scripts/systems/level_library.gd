@@ -90,9 +90,8 @@ static func training_chamber() -> LevelDefinition:
 		Vector3(6.0, 3.6, 3.2),
 	]
 
-	# The guard walks the puzzle route in both directions. Repeating the inner
-	# waypoints on the return trip avoids asking the simple Milestone 1 movement
-	# code to walk through a partition before navmesh pathfinding exists.
+	# Six patrols cover the main route, north aisle, west passage, middle aisle,
+	# east passage and southern approach. Each retraces its clear corridor.
 	level.guard_routes = [
 		PackedVector3Array([
 			Vector3(12.0, 0.0, 9.0),
@@ -107,6 +106,30 @@ static func training_chamber() -> LevelDefinition:
 			Vector3(3.0, 0.0, 2.2),
 			Vector3(6.0, 0.0, 2.2),
 			Vector3(6.0, 0.0, 9.0),
-		])
+		]),
+		PackedVector3Array([
+			Vector3(-10.0, 0.0, -10.0),
+			Vector3(8.0, 0.0, -10.0),
+		]),
+		PackedVector3Array([
+			Vector3(-13.8, 0.0, -5.0),
+			Vector3(-13.8, 0.0, 2.3),
+			Vector3(-7.0, 0.0, 2.3),
+			Vector3(-13.8, 0.0, 2.3),
+		]),
+		PackedVector3Array([
+			Vector3(-7.4, 0.0, -4.3),
+			Vector3(3.0, 0.0, -4.3),
+		]),
+		PackedVector3Array([
+			Vector3(13.8, 0.0, 2.2),
+			Vector3(13.8, 0.0, -8.0),
+		]),
+		PackedVector3Array([
+			Vector3(0.0, 0.0, 9.0),
+			Vector3(6.0, 0.0, 9.0),
+			Vector3(6.0, 0.0, 2.3),
+			Vector3(6.0, 0.0, 9.0),
+		]),
 	]
 	return level

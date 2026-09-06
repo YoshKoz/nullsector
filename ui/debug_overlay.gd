@@ -58,11 +58,11 @@ func _build_3d_draw() -> void:
 	_draw_3d = MeshInstance3D.new()
 	_draw_3d.name = "DebugDraw3D"
 	_draw_3d.mesh = _mesh
-	# Debug lines should be readable through geometry, not buried in it.
+	# Sight outlines obey scene depth so they do not paint across solid cover.
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.vertex_color_use_as_albedo = true
-	mat.no_depth_test = true
+	mat.no_depth_test = false
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_draw_3d.material_override = mat
 	host.add_child(_draw_3d)
@@ -206,35 +206,12 @@ func _cross(centre: Vector3, s: float, color: Color) -> void:
 
 
 func _cone(guard: Guard, color: Color) -> void:
-	var sensor := guard.vision
-	var r := sensor.get_effective_range()
-	var half := deg_to_rad(sensor.get_effective_fov()) * 0.5
-	var origin := guard.global_position + Vector3.UP * 0.08
-	var forward := -guard.global_transform.basis.z
-	var base := atan2(forward.z, forward.x)
-
-	var prev := Vector3.ZERO
-	for i in RING_SEGMENTS + 1:
-		var t := float(i) / float(RING_SEGMENTS)
-		var a := base - half + half * 2.0 * t
-		var p := origin + Vector3(cos(a) * r, 0.0, sin(a) * r)
-		if i == 0:
-			# Edge from the guard out to the start of the arc.
-			_mesh.surface_set_color(color)
-			_mesh.surface_add_vertex(origin)
-			_mesh.surface_set_color(color)
-			_mesh.surface_add_vertex(p)
-		else:
-			_mesh.surface_set_color(color)
-			_mesh.surface_add_vertex(prev)
-			_mesh.surface_set_color(color)
-			_mesh.surface_add_vertex(p)
-		prev = p
-	# Closing edge back to the guard.
-	_mesh.surface_set_color(color)
-	_mesh.surface_add_vertex(prev)
-	_mesh.surface_set_color(color)
-	_mesh.surface_add_vertex(origin)
+	var points := guard.vision.get_visible_outline()
+	for i in points.size():
+		_mesh.surface_set_color(color)
+		_mesh.surface_add_vertex(points[i] + Vector3.UP * 0.08)
+		_mesh.surface_set_color(color)
+		_mesh.surface_add_vertex(points[(i + 1) % points.size()] + Vector3.UP * 0.08)
 
 
 func _get_player() -> Node3D:
