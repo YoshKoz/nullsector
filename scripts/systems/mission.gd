@@ -28,6 +28,7 @@ func _start() -> void:
 	result = Result.PLAYING
 	AlertManager.reset()
 	room.reset()
+	AudioDirector.reset()
 	result_label.hide()
 
 

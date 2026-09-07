@@ -79,12 +79,11 @@ extends Node3D
 ## The HUD owns the right-hand rail, so shift the whole camera east to keep the
 ## complete arena centred in the remaining playfield.
 @export var camera_look_offset_x: float = 4.0
-## The original MGS corner view is a brief, decisive shift. Keeping this short
-## avoids a long sweep across most of the screen.
-@export var camera_transition_duration: float = 0.16
+## Ease into and out of cover view without a rapid full-screen sweep.
+@export var camera_transition_duration: float = 0.65
 ## Once in the corner view, follow the operative with enough damping to avoid
 ## reproducing every tiny correction against the collision wall.
-@export var peek_camera_follow_rate: float = 5.0
+@export var peek_camera_follow_rate: float = 2.0
 ## Prevents a single missed wall probe from reversing the camera transition.
 @export var camera_contact_grace: float = 0.08
 @export var peek_camera_fov: float = 58.0
@@ -168,9 +167,8 @@ func _process(delta: float) -> void:
 ## Puts the player and guard back where they started without rebuilding geometry.
 func reset() -> void:
 	if is_instance_valid(player):
-		player.clear_wall_press()
+		player.reset()
 		player.global_position = player_spawn + Vector3.UP * 0.1
-		player.velocity = Vector3.ZERO
 	if is_instance_valid(camera):
 		_peek_blend = 0.0
 		_peek_contact_grace_left = 0.0
@@ -673,8 +671,8 @@ func _build_camera() -> void:
 
 
 ## Metal Gear-style contextual view: pressing into cover briefly shifts from
-## the fixed overhead view to a corner composition. The chosen end is latched
-## for the whole press, while the composition smoothly follows the operative.
+## the fixed overhead view to a corner composition. Crossing the cover midpoint
+## changes the watched end, while the composition smoothly follows the operative.
 func _update_camera_mode(delta: float) -> void:
 	if not is_instance_valid(player) or not is_instance_valid(peek_camera):
 		return

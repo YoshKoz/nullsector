@@ -35,12 +35,20 @@ func _build_panel() -> void:
 	add_child(_panel)
 	_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
+	var scroll := ScrollContainer.new()
+	scroll.name = "TelemetryScroll"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_panel.add_child(scroll)
+
 	_label = Label.new()
 	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_label.add_theme_font_size_override("font_size", 13)
 	_label.add_theme_color_override("font_color", Color(0.7, 0.95, 1.0))
 	_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_panel.add_child(_label)
+	_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_label)
 
 
 ## Built lazily against the player's own parent rather than the scene root.

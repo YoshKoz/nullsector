@@ -144,6 +144,8 @@ func reset() -> void:
 	vision.reset()
 	hearing.reset()
 	_waypoint_index = 0
+	_pause_timer = 0.0
+	rotation = Vector3.ZERO
 	_search_elapsed = 0.0
 	velocity = Vector3.ZERO
 	_set_state(State.PATROL)

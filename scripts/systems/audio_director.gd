@@ -29,7 +29,6 @@ var _radar_player: AudioStreamPlayer
 var _ambience_player: AudioStreamPlayer
 var _last_step_msec := 0
 var _rng := RandomNumberGenerator.new()
-var _radio_blips_left := 0
 var _radio_blip_timer := 0.0
 var _wall_knock: AudioStream
 var _footstep_metal: AudioStream
@@ -41,6 +40,7 @@ var _radio_cancel: AudioStream
 var _radar_jam: AudioStream
 var _ambience: AudioStream
 var _shutting_down := false
+var _alert_burst_id := 0
 
 
 func _ready() -> void:
@@ -84,14 +84,23 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _shutting_down:
 		return
-	if _radio_blips_left <= 0:
+	if not _has_radio_call():
 		return
 	_radio_blip_timer -= delta
 	if _radio_blip_timer > 0.0:
 		return
 	_radio_blip_timer = RADIO_BLIP_INTERVAL
-	_radio_blips_left -= 1
 	_play(_radio_call, -11.0, _rng.randf_range(0.97, 1.05))
+
+
+## Calls belong to guards, so one interrupted call cannot silence another.
+func _has_radio_call() -> bool:
+	if AlertManager.is_alerted():
+		return false
+	for guard in get_tree().get_nodes_in_group("guard"):
+		if guard.state == Guard.State.RADIOING:
+			return true
+	return false
 
 
 func _on_noise_emitted(_position: Vector3, radius: float) -> void:
@@ -114,7 +123,6 @@ func _on_alert_state_changed(old_state: int, new_state: int) -> void:
 	if _shutting_down:
 		return
 	if new_state == AlertManager.State.ALERT:
-		_radio_blips_left = 0
 		_play_alert_burst()
 	if new_state == AlertManager.State.ALERT or new_state == AlertManager.State.EVASION:
 		if not _radar_player.playing:
@@ -127,14 +135,12 @@ func _on_alert_state_changed(old_state: int, new_state: int) -> void:
 
 ## A guard has started the interruptible radio call.
 func play_radio_call() -> void:
-	_radio_blips_left = 6
 	_radio_blip_timer = 0.0
 
 
 ## The call was broken before it landed. This cue is the reward for the escape,
-## so it stops the blips and plays over the top of them.
+## while any other guard still radioing keeps its repeating warning.
 func play_radio_cancelled() -> void:
-	_radio_blips_left = 0
 	_play(_radio_cancel, -8.0, 0.9)
 
 
@@ -147,10 +153,12 @@ func play_ui_switch() -> void:
 
 
 func _play_alert_burst() -> void:
+	_alert_burst_id += 1
+	var burst_id := _alert_burst_id
 	for i in ALERT_BURST_COUNT:
 		if i > 0:
 			await get_tree().create_timer(ALERT_BURST_INTERVAL).timeout
-		if _shutting_down:
+		if _shutting_down or burst_id != _alert_burst_id:
 			return
 		# Each beep sits a semitone above the last, which reads as escalation.
 		_play(_alert_beep, -5.0, 1.0 + 0.06 * i)
@@ -181,13 +189,23 @@ func _play(stream: AudioStream, volume_db: float, pitch: float = 1.0) -> void:
 	player.play()
 
 
+## A new attempt must not inherit effects or pending beeps from the old one.
+func reset() -> void:
+	_alert_burst_id += 1
+	_radio_blip_timer = 0.0
+	_last_step_msec = -STEP_COOLDOWN_MSEC
+	for player in _pool:
+		player.stop()
+		player.stream = null
+	_radar_player.stop()
+
+
 ## Stop active playback before the audio server and imported Ogg resources are
 ## torn down. This also gives headless runners a deterministic cleanup point.
 func shutdown() -> void:
 	if _shutting_down:
 		return
 	_shutting_down = true
-	_radio_blips_left = 0
 	for player in _pool:
 		player.stop()
 		player.stream = null

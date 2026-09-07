@@ -182,6 +182,19 @@ func try_knock() -> bool:
 	return true
 
 
+## Restore a fresh attempt, including stance, facing and sound timing.
+func reset() -> void:
+	clear_wall_press()
+	stance = Stance.STAND
+	is_running = false
+	current_speed = 0.0
+	velocity = Vector3.ZERO
+	rotation = Vector3.ZERO
+	_noise_cooldown = 0.0
+	_knock_cooldown = 0.0
+	_apply_stance()
+
+
 ## Clears the contextual cover state. Room.reset() also calls this so a
 ## restart can never leave the close camera active at the spawn point.
 func clear_wall_press() -> void:
@@ -291,16 +304,15 @@ func _update_wall_press(direction: Vector3) -> void:
 	hit_normal.y = 0.0
 	hit_normal = hit_normal.normalized()
 	var body := hit["collider"] as StaticBody3D
-	# Lock by collider and face; floor settling must not select the other end.
+	# Keep face identity so midpoint hysteresis survives floor settling.
 	var same_face := is_wall_pressed and _pressed_wall == body and wall_normal.dot(hit_normal) > 0.99
 	wall_normal = hit_normal
-	if not same_face:
-		wall_corner_position = _nearest_wall_corner(body, hit["position"] as Vector3)
+	wall_corner_position = _nearest_wall_corner(body, hit["position"] as Vector3, same_face)
 	_pressed_wall = body
 	is_wall_pressed = true
 
 
-func _nearest_wall_corner(body: StaticBody3D, hit_position: Vector3) -> Vector3:
+func _nearest_wall_corner(body: StaticBody3D, hit_position: Vector3, same_face: bool = false) -> Vector3:
 	var collider := body.get_node_or_null("Collision") as CollisionShape3D
 	if collider == null or not collider.shape is BoxShape3D:
 		return hit_position
@@ -310,6 +322,14 @@ func _nearest_wall_corner(body: StaticBody3D, hit_position: Vector3) -> Vector3:
 	var local_player := collider.to_local(global_position)
 	var local_normal := collider.global_transform.basis.inverse() * wall_normal
 	local_normal = local_normal.normalized()
+	# Switch 12 cm beyond centre; tiny midpoint corrections retain the current end.
+	if same_face:
+		var local_corner := collider.to_local(wall_corner_position)
+		var along := local_player.z if absf(local_normal.x) > absf(local_normal.z) else local_player.x
+		var selected := local_corner.z if absf(local_normal.x) > absf(local_normal.z) else local_corner.x
+		if along * signf(selected) >= -0.12:
+			return wall_corner_position
+		local_player.y = local_corner.y
 	var first := local_player
 	var second := local_player
 

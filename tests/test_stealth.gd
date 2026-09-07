@@ -331,7 +331,7 @@ func _test_wall_press_switches_to_corner_camera() -> void:
 	var settled := _room.peek_camera.global_position
 	_check(
 		not settled.is_equal_approx(overhead_position),
-		"camera completes the quick shift to the corner view"
+		"camera completes the eased shift to the corner view"
 	)
 	_room._update_camera_mode(1.0 / 60.0)
 	_check(
@@ -359,10 +359,10 @@ func _test_wall_press_switches_to_corner_camera() -> void:
 	_test_corner_camera_stays_in_the_room()
 
 
-## The corner composition must follow the player smoothly without switching
-## ends during a press or settling inside solid geometry.
+## The corner composition switches beyond the midpoint without jitter
+## or settling inside solid geometry.
 func _test_corner_camera_stays_in_the_room() -> void:
-	_scenario("the corner camera holds one end of the cover and stays outside walls")
+	_scenario("the corner camera switches at the midpoint and stays outside walls")
 	_reset()
 	# Partition4 spans x=-6..1 with its south face at z=1.0. Its midpoint is the
 	# worst case: both ends are equidistant there.
@@ -383,10 +383,9 @@ func _test_corner_camera_stays_in_the_room() -> void:
 		if not _player.wall_corner_position.is_equal_approx(corner_before):
 			switches += 1
 			corner_before = _player.wall_corner_position
-	_check(switches == 0, "edging across the wall's midpoint never flips the watched end (%d)" % switches)
+	_check(switches == 0, "jitter inside the midpoint dead zone never flips the watched end (%d)" % switches)
 
-	# Walking well past the midpoint keeps the original authored shot. This is
-	# deliberately not a tracking pan: release and press again to choose anew.
+	# Walking beyond the midpoint switches ends during the same wall press.
 	_player.global_position = Vector3(-2.6, 0.1, 1.45)
 	_player.clear_wall_press()
 	_player._update_wall_press(press)
@@ -414,11 +413,11 @@ func _test_corner_camera_stays_in_the_room() -> void:
 			if solid != "":
 				inside_solid = solid
 	_check(
-		_player.wall_corner_position.is_equal_approx(start_corner),
-		"walking along cover keeps the initially selected corner"
+		_player.wall_corner_position.x > start_corner.x + 6.0,
+		"crossing the midpoint selects the opposite corner without releasing"
 	)
 	_check(
-		total_camera_travel > 0.25 and worst_camera_step < 0.06,
+		total_camera_travel > 0.25 and worst_camera_step < 0.15,
 		"corner shot follows smoothly (travel %.3f m, worst step %.3f m)"
 		% [total_camera_travel, worst_camera_step]
 	)
