@@ -9,6 +9,7 @@ enum Result { PLAYING, SUCCESS, FAILED }
 
 @onready var room: Room = $Room
 @onready var result_label: Label = $UI/ResultLabel
+@onready var footer_label: Label = $UI/HudRail/Footer
 
 var result: Result = Result.PLAYING
 
@@ -22,6 +23,15 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if Input.is_action_just_pressed("restart"):
 		_start()
+	if Input.is_action_just_pressed("mission_1"):
+		_load_mission(LevelLibrary.training_chamber())
+	if Input.is_action_just_pressed("mission_2"):
+		_load_mission(LevelLibrary.signal_interlock())
+
+
+func _load_mission(new_level: LevelDefinition) -> void:
+	room.load_level(new_level)
+	_start()
 
 
 func _start() -> void:
@@ -30,6 +40,8 @@ func _start() -> void:
 	room.reset()
 	AudioDirector.reset()
 	result_label.hide()
+	if footer_label != null:
+		footer_label.text = "NULLSECTOR // %s   [1/2 SWITCH]" % room.level.display_name.to_upper()
 
 
 func _on_goal_reached() -> void:

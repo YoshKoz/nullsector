@@ -3,9 +3,11 @@
 A thermal-sensor infiltration simulator, built in Godot 4.7. Original IP,
 inspired by the structure of *Metal Gear Solid: VR Missions* (1999).
 
-**Milestone 1 is a tech demo**: one room, one guard, one goal. It exists to
-answer a single question — does the stealth loop feel right? — before any
-content gets built on top of it.
+Two curated missions, switchable at runtime: the **Training Chamber**, a
+compact two-guard puzzle around one patrol's timing and one dedicated gate
+sentry, and **Signal Interlock**, a smaller single-corridor mission built
+around recovering from a glimpse rather than avoiding one. See
+`docs/missions.md` for the design note on both, including a solution for each.
 
 ## Running
 
@@ -32,6 +34,7 @@ editor on KDE Wayland. If the editor misbehaves, run `/usr/bin/godot` directly.
 | `E` | Knock on nearby cover to distract a guard |
 | `F3` | Debug overlay |
 | `R` | Restart |
+| `1` / `2` | Switch to the Training Chamber / Signal Interlock mission |
 
 Reach the green goal marker. Raising the alarm fails the mission; in a sneaking
 mission there is no fighting your way out.

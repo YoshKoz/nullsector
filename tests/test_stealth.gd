@@ -78,6 +78,7 @@ func _run() -> void:
 	_test_level_framework()
 	await _test_guard_pathfinding()
 	await _test_solid_objects()
+	await _test_missions()
 
 	print("")
 	if _failures == 0:
@@ -797,6 +798,50 @@ func _setup_clear_sightline(player_pos: Vector3 = CLEAR_PLAYER_POS) -> void:
 	await _wait(0.1)
 	# Hold the facing: the reset above may have nudged it.
 	_guard.rotation.y = -PI * 0.5
+
+
+## The two curated missions must each be a real, distinct puzzle: the training
+## chamber is now a compact two-guard layout rather than a six-guard crowd, and
+## Signal Interlock is a second, smaller mission that asks a different question
+## (see docs/missions.md). This also proves the runtime mission switch rebuilds
+## geometry and actors cleanly, and that restart clears state gathered mid-run
+## rather than only repositioning bodies.
+func _test_missions() -> void:
+	_scenario("two curated missions exist, validate, and switch cleanly at runtime")
+	_check(
+		LevelLibrary.training_chamber().guard_count() == 2,
+		"training chamber is a compact two-guard puzzle, not a crowd"
+	)
+
+	var relay := LevelLibrary.signal_interlock()
+	_check(relay.guard_count() == 1, "signal interlock fields a single sentry")
+	var report: Dictionary = LevelGenerator.validate(relay)
+	_check(report.ok, "signal interlock validates (%s)" % report.reason)
+
+	_room.load_level(relay)
+	_main._start()
+	await get_tree().process_frame
+	_check(_room.level.display_name == "Signal Interlock", "room rebuilt with the new level")
+	_check(_room.guards.size() == 1, "rebuilt room spawned exactly one guard")
+	_check(is_instance_valid(_room.player), "rebuilt room spawned a player")
+	_check(AlertManager.state == AlertManager.State.NORMAL, "switching missions resets the alert state")
+	_check(_main.result == 0, "switching missions resets the mission result to PLAYING")
+
+	# Restart must clear state gathered mid-mission, not just reposition bodies.
+	AlertManager.raise_alert(Vector3.ZERO)
+	await get_tree().physics_frame
+	_check(_main.result == 2, "an alert mid-mission actually fails the run (sanity check)")
+	_main._start()
+	await get_tree().process_frame
+	_check(AlertManager.state == AlertManager.State.NORMAL, "restart clears an alert raised mid-mission")
+	_check(_main.result == 0, "restart clears a FAILED result back to PLAYING")
+
+	# Switch back, proving the round trip and that the chamber keeps its shape.
+	_room.load_level(LevelLibrary.training_chamber())
+	_main._start()
+	await get_tree().process_frame
+	_check(_room.level.display_name == "Training Chamber", "switching back rebuilds the training chamber")
+	_check(_room.guards.size() == 2, "training chamber keeps its two guards after a round trip")
 
 
 func _reset() -> void:

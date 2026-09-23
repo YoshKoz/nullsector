@@ -142,6 +142,20 @@ var _prop_material: ShaderMaterial
 
 func _ready() -> void:
 	add_to_group("room")
+	_build()
+
+
+## Tears down whatever is built and rebuilds from `new_level`. Used to switch
+## missions at runtime; the caller is responsible for resetting mission state
+## (`Mission._start()`) once the new geometry and actors are in place.
+func load_level(new_level: LevelDefinition) -> void:
+	level = new_level
+	for child in get_children():
+		child.free()
+	_build()
+
+
+func _build() -> void:
 	_apply_level()
 	_grid_material = _make_grid_material()
 	_wall_material = _make_wall_material()

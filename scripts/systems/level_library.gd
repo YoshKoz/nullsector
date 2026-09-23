@@ -90,8 +90,16 @@ static func training_chamber() -> LevelDefinition:
 		Vector3(6.0, 3.6, 3.2),
 	]
 
-	# Six patrols cover the main route, north aisle, west passage, middle aisle,
-	# east passage and southern approach. Each retraces its clear corridor.
+	# Two patrols, not six: a room this size reads clearly with one route to plan
+	# around and one dedicated sentry to force a second decision, not a crowd.
+	#
+	# The main patrol walks the S-route and crosses both the central junction and
+	# the final approach -- the timing puzzle the chamber was built to test.
+	# The goal sentry then closes the one question that patrol leaves open: it
+	# holds the direct approach to the extraction gate. Its cone only reaches the
+	# doorway while it is near the middle of its own beat (see docs/missions.md),
+	# so a patient player can walk it, but a mistimed player has two honest outs:
+	# knock on the terminal at its north end to pull it away, or wait it out.
 	level.guard_routes = [
 		PackedVector3Array([
 			Vector3(12.0, 0.0, 9.0),
@@ -108,28 +116,52 @@ static func training_chamber() -> LevelDefinition:
 			Vector3(6.0, 0.0, 9.0),
 		]),
 		PackedVector3Array([
-			Vector3(-10.0, 0.0, -10.0),
-			Vector3(8.0, 0.0, -10.0),
-		]),
-		PackedVector3Array([
-			Vector3(-13.8, 0.0, -5.0),
-			Vector3(-13.8, 0.0, 2.3),
-			Vector3(-7.0, 0.0, 2.3),
-			Vector3(-13.8, 0.0, 2.3),
-		]),
-		PackedVector3Array([
-			Vector3(-7.4, 0.0, -4.3),
-			Vector3(3.0, 0.0, -4.3),
-		]),
-		PackedVector3Array([
 			Vector3(13.8, 0.0, 2.2),
 			Vector3(13.8, 0.0, -8.0),
 		]),
+	]
+	return level
+
+
+## Mission 2: a small, single-corridor puzzle built to ask a different question
+## than the training chamber does. The chamber rewards staying unseen; this one
+## is built so a glimpse is likely, and the test is whether the player reacts to
+## it -- breaking sight before the guard's radio call lands -- rather than
+## whether they avoided it altogether. See `docs/missions.md` for the full note.
+static func signal_interlock() -> LevelDefinition:
+	var level := LevelDefinition.new()
+	level.display_name = "Signal Interlock"
+	level.archetype = "authored"
+	level.room_size = Vector2(18.0, 14.0)
+	level.wall_height = 5.5
+	level.wall_thickness = 1.35
+	level.player_spawn = Vector3(-6.5, 0.0, 5.0)
+	level.goal_position = Vector3(7.0, 0.0, -4.5)
+	level.goal_size = Vector3(2.5, 0.2, 2.5)
+	level.camera_height = 20.0
+	level.camera_back = 4.5
+	level.camera_fov = 52.0
+	level.camera_look_offset_x = 2.5
+	level.cold_color = Color(0.02, 0.035, 0.06)
+	level.sensor_color = Color(0.24, 0.6, 0.46)
+
+	level.cover_positions = [
+		Vector3(-4.5, 0.0, 0.0),   # Interlock wall, west leaf.
+		Vector3(4.5, 0.0, 0.0),    # Interlock wall, east leaf. 2 m gap between them.
+		Vector3(0.0, 0.0, -5.0),   # Duck bay: cover just past the doorway.
+		Vector3(-6.5, 0.0, 1.5),   # South cover: safe spot to learn wall-press.
+	]
+	level.cover_sizes = [
+		Vector3(7.0, 3.6, 2.0),
+		Vector3(7.0, 3.6, 2.0),
+		Vector3(2.2, 3.6, 2.0),
+		Vector3(3.0, 3.6, 2.5),
+	]
+
+	level.guard_routes = [
 		PackedVector3Array([
-			Vector3(0.0, 0.0, 9.0),
-			Vector3(6.0, 0.0, 9.0),
-			Vector3(6.0, 0.0, 2.3),
-			Vector3(6.0, 0.0, 9.0),
+			Vector3(-6.0, 0.0, -2.6),
+			Vector3(6.0, 0.0, -2.6),
 		]),
 	]
 	return level
